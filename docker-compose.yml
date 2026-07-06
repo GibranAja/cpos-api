@@ -1,13 +1,53 @@
+# Full stack for Dokploy (zip upload) and local use.
+#   Production / Dokploy:  docker compose up -d --build
+#   Local dev (deps only): docker compose up -d postgres redis   # then: npm run dev
+#
+# Env vars can be overridden by Dokploy's UI or a local .env file; sensible
+# defaults are baked in so the stack runs out of the box.
 services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kasircia-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      PORT: 3000
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-kasircia}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change-me-access-secret}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change-me-refresh-secret}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-1209600}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # Set to true on the FIRST deploy only to load seed data, then remove it.
+      SEED_ON_START: ${SEED_ON_START:-false}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
   postgres:
     image: postgres:15-alpine
     container_name: kasircia-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: kasircia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-kasircia}
     ports:
-      - "5433:5432"
+      - "${DB_PORT:-5433}:5432"
     volumes:
       - kasircia_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -19,8 +59,12 @@ services:
   redis:
     image: redis:7-alpine
     container_name: kasircia-redis
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - kasircia_redisdata:/data
 
 volumes:
   kasircia_pgdata:
+  kasircia_redisdata:

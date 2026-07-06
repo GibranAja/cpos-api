@@ -75,6 +75,28 @@ requires the Docker Postgres running. **148 tests** cover auth, RBAC, catalog/ET
 idempotency, inventory/recipes/ledger, deduction (allow+warn) & void reversal, reports/COGS,
 shifts, and Phase-6 hardening.
 
-## Not in this build (Phase 7 ops)
-Redis-backed cache/rate-limit/idempotency (currently in-memory), load balancing, Sentry,
-read replicas, PM2/Nginx deploy. Reports use a 30s in-memory cache instead of Redis.
+## Deployment (Docker / Dokploy) — Phase 7
+The whole stack is bundled: **API (PM2 cluster) + PostgreSQL + Redis** in `docker-compose.yml`,
+built from a multi-stage `Dockerfile`. Migrations run automatically as a release step
+(`docker-entrypoint.sh` → `prisma migrate deploy`), never as schema drift.
+
+```bash
+# Local full stack
+docker compose up -d --build
+# First deploy only — load seed data, then set back to false:
+SEED_ON_START=true docker compose up -d --build
+```
+
+**Dokploy (zip upload):**
+1. Zip the project (the `.env` is gitignored / dockerignored — don't ship secrets).
+2. Create a **Docker Compose** app in Dokploy pointing at `docker-compose.yml`.
+3. Set env vars in the Dokploy UI (see `.env.production.example`): `JWT_ACCESS_SECRET`,
+   `JWT_REFRESH_SECRET`, `POSTGRES_PASSWORD`, `CORS_ORIGINS`, and `SEED_ON_START=true`
+   for the **first** deploy only.
+4. Deploy. The API container waits for Postgres health, runs migrations, then starts the
+   PM2 cluster (`WEB_CONCURRENCY` workers). Health check: `GET /v1/health`.
+
+**Redis** is used for the reports cache and the login rate-limiter when `REDIS_URL` is set
+(cross-worker/instance); everything falls back to in-memory when it isn't, so the API also
+runs without Redis. Idempotency is enforced by a DB unique constraint, so it's correct
+regardless of cache.

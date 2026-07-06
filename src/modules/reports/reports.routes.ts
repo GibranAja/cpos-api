@@ -6,20 +6,16 @@ import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { loadCostBook, lineCogs } from './cogs.service';
+import { cached as sharedCached } from '../../lib/cache';
 
 export const reportsRouter = Router();
 // Reports are a manager/admin surface.
 reportsRouter.use(authenticate, requireRole('admin', 'manager'));
 
-// ---- tiny in-memory TTL cache (Redis in a later phase) ----
-const cache = new Map<string, { at: number; value: unknown }>();
-const TTL_MS = 30_000;
-async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value as T;
-  const value = await fn();
-  cache.set(key, { at: Date.now(), value });
-  return value;
+// Redis-backed when available (cross-worker), else process-local. TTL 30s.
+const TTL_SEC = 30;
+function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return sharedCached(`report:${key}`, TTL_SEC, fn);
 }
 
 function dayRangeUTC(date: string): { gte: Date; lt: Date } {
