@@ -1,15 +1,15 @@
-# Full stack for Dokploy (zip upload) and local use.
-#   Production / Dokploy:  docker compose up -d --build
+# Full stack for Dokploy (Git/Compose provider) and local use.
+#   Production / Dokploy:  deployed via Compose provider (Git source)
 #   Local dev (deps only): docker compose up -d postgres redis   # then: npm run dev
 #
-# Env vars can be overridden by Dokploy's UI or a local .env file; sensible
-# defaults are baked in so the stack runs out of the box.
+# NOTE: no `container_name` — Dokploy manages naming; setting it breaks logs.
+# Env vars are overridden by Dokploy's UI (Environment tab). Sensible defaults
+# are baked in so the stack also runs locally out of the box.
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: kasircia-api
     restart: unless-stopped
     depends_on:
       postgres:
@@ -29,8 +29,8 @@ services:
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       # Set to true on the FIRST deploy only to load seed data, then remove it.
       SEED_ON_START: ${SEED_ON_START:-false}
-    ports:
-      - "${API_PORT:-3000}:3000"
+    expose:
+      - "3000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -40,14 +40,11 @@ services:
 
   postgres:
     image: postgres:15-alpine
-    container_name: kasircia-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-kasircia}
-    ports:
-      - "${DB_PORT:-5433}:5432"
     volumes:
       - kasircia_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -58,10 +55,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: kasircia-redis
     restart: unless-stopped
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - kasircia_redisdata:/data
 
