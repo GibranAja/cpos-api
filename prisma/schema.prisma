@@ -1,0 +1,471 @@
+// CIAAAA POS — single system of record.
+// Money = integer rupiah (Int). Stock quantities = Decimal (recipes need fractions).
+// Ids = UUID v7 generated in application code (see src/lib/id.ts).
+// Soft-delete via deletedAt where admin-mutable.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+enum Role {
+  admin
+  manager
+  kasir
+}
+
+enum ShiftStatus {
+  open
+  closed
+}
+
+enum SellsBy {
+  recipe
+  finished_good
+}
+
+enum ModifierSelection {
+  single
+  multi
+}
+
+enum OrderStatus {
+  paid
+  void
+}
+
+enum StockMovementType {
+  purchase
+  sale
+  adjustment
+  waste
+}
+
+// ---------- Core ----------
+model Outlet {
+  id        String    @id
+  name      String
+  address   String?
+  timezone  String    @default("Asia/Jakarta")
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  storeProfile   StoreProfile?
+  users          User[]
+  shifts         Shift[]
+  categories     Category[]
+  products       Product[]
+  modifierGroups ModifierGroup[]
+  paymentMethods PaymentMethod[]
+  ingredients    Ingredient[]
+  suppliers      Supplier[]
+  purchases      Purchase[]
+  adjustments    StockAdjustment[]
+  stockMovements StockMovement[]
+  orders         Order[]
+}
+
+model StoreProfile {
+  outletId      String   @id
+  displayName   String
+  tagline       String?
+  address       String?
+  qrisNmid      String?
+  qrisImageUrl  String?
+  receiptFooter String?
+  currency      String   @default("IDR")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  outlet Outlet @relation(fields: [outletId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id           String    @id
+  outletId     String
+  name         String
+  email        String    @unique
+  passwordHash String
+  pinHash      String?
+  role         Role      @default(kasir)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  outlet      Outlet   @relation(fields: [outletId], references: [id])
+  shifts      Shift[]
+  orders      Order[]
+  purchases   Purchase[]
+  adjustments StockAdjustment[]
+
+  @@index([outletId])
+}
+
+model Shift {
+  id           String      @id
+  outletId     String
+  userId       String
+  openedAt     DateTime    @default(now())
+  closedAt     DateTime?
+  openingCash  Int
+  closingCash  Int?
+  expectedCash Int?
+  variance     Int?
+  status       ShiftStatus @default(open)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  outlet Outlet  @relation(fields: [outletId], references: [id])
+  user   User    @relation(fields: [userId], references: [id])
+  orders Order[]
+
+  @@index([outletId, status])
+  @@index([userId])
+}
+
+// ---------- Catalog ----------
+model Category {
+  id        String    @id
+  outletId  String
+  name      String
+  sortOrder Int       @default(0)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  outlet   Outlet    @relation(fields: [outletId], references: [id])
+  products Product[]
+
+  @@unique([outletId, name])
+  @@index([outletId, isActive])
+}
+
+model Product {
+  id                String    @id
+  outletId          String
+  categoryId        String?
+  name              String
+  basePrice         Int
+  tileColor         String?
+  badge             String?
+  imageUrl          String?
+  sku               String?
+  sellsBy           SellsBy   @default(recipe)
+  finishedStockQty  Decimal?  @db.Decimal(14, 3)
+  sortOrder         Int       @default(0)
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  outlet         Outlet                 @relation(fields: [outletId], references: [id])
+  category       Category?              @relation(fields: [categoryId], references: [id])
+  modifierGroups ProductModifierGroup[]
+  recipes        ProductRecipe[]
+  orderItems     OrderItem[]
+
+  @@unique([outletId, sku])
+  @@index([outletId, categoryId, isActive])
+  @@index([updatedAt])
+}
+
+model ModifierGroup {
+  id         String            @id
+  outletId   String
+  name       String
+  selection  ModifierSelection @default(single)
+  isRequired Boolean           @default(false)
+  sortOrder  Int               @default(0)
+  isActive   Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  deletedAt  DateTime?
+
+  outlet    Outlet                 @relation(fields: [outletId], references: [id])
+  modifiers Modifier[]
+  products  ProductModifierGroup[]
+
+  @@index([outletId, isActive])
+}
+
+model Modifier {
+  id         String    @id
+  groupId    String
+  name       String
+  priceDelta Int       @default(0)
+  isDefault  Boolean   @default(false)
+  sortOrder  Int       @default(0)
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  group   ModifierGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  recipes ModifierRecipe[]
+
+  @@index([groupId])
+}
+
+model ProductModifierGroup {
+  productId       String
+  modifierGroupId String
+  createdAt       DateTime @default(now())
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  group   ModifierGroup @relation(fields: [modifierGroupId], references: [id], onDelete: Cascade)
+
+  @@id([productId, modifierGroupId])
+  @@index([modifierGroupId])
+}
+
+model PaymentMethod {
+  id        String    @id
+  outletId  String
+  code      String
+  label     String
+  isEnabled Boolean   @default(true)
+  config    Json?
+  sortOrder Int       @default(0)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  outlet Outlet @relation(fields: [outletId], references: [id])
+
+  @@unique([outletId, code])
+}
+
+// ---------- Inventory / recipes (schema defined now; endpoints Phase 3) ----------
+model Uom {
+  id   String @id
+  code String @unique
+  name String
+
+  ingredients     Ingredient[]
+  productRecipes  ProductRecipe[]
+  modifierRecipes ModifierRecipe[]
+}
+
+model Ingredient {
+  id           String    @id
+  outletId     String
+  name         String
+  uomId        String
+  currentStock Decimal   @default(0) @db.Decimal(14, 3)
+  reorderLevel Decimal   @default(0) @db.Decimal(14, 3)
+  costPerUnit  Int       @default(0)
+  supplierId   String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  outlet          Outlet                  @relation(fields: [outletId], references: [id])
+  uom             Uom                     @relation(fields: [uomId], references: [id])
+  supplier        Supplier?               @relation(fields: [supplierId], references: [id])
+  productRecipes  ProductRecipe[]
+  modifierRecipes ModifierRecipe[]
+  purchaseItems   PurchaseItem[]
+  adjustmentItems StockAdjustmentItem[]
+  stockMovements  StockMovement[]
+
+  @@index([outletId, isActive])
+}
+
+model ProductRecipe {
+  id          String  @id
+  productId   String
+  ingredientId String
+  qtyPerUnit  Decimal @db.Decimal(14, 3)
+  uomId       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+  uom        Uom        @relation(fields: [uomId], references: [id])
+
+  @@unique([productId, ingredientId])
+}
+
+model ModifierRecipe {
+  id           String  @id
+  modifierId   String
+  ingredientId String
+  qtyDelta     Decimal @db.Decimal(14, 3)
+  uomId        String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  modifier   Modifier   @relation(fields: [modifierId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+  uom        Uom        @relation(fields: [uomId], references: [id])
+
+  @@unique([modifierId, ingredientId])
+}
+
+model Supplier {
+  id        String    @id
+  outletId  String
+  name      String
+  contact   String?
+  note      String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  outlet      Outlet       @relation(fields: [outletId], references: [id])
+  ingredients Ingredient[]
+  purchases   Purchase[]
+}
+
+model Purchase {
+  id          String   @id
+  outletId    String
+  supplierId  String?
+  total       Int
+  purchasedAt DateTime @default(now())
+  userId      String
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  outlet   Outlet         @relation(fields: [outletId], references: [id])
+  supplier Supplier?      @relation(fields: [supplierId], references: [id])
+  user     User           @relation(fields: [userId], references: [id])
+  items    PurchaseItem[]
+}
+
+model PurchaseItem {
+  id           String  @id
+  purchaseId   String
+  ingredientId String
+  qty          Decimal @db.Decimal(14, 3)
+  unitCost     Int
+  lineTotal    Int
+
+  purchase   Purchase   @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+}
+
+model StockAdjustment {
+  id         String   @id
+  outletId   String
+  reason     String
+  userId     String
+  approvedBy String?
+  createdAt  DateTime @default(now())
+
+  outlet Outlet                @relation(fields: [outletId], references: [id])
+  user   User                  @relation(fields: [userId], references: [id])
+  items  StockAdjustmentItem[]
+}
+
+model StockAdjustmentItem {
+  id           String  @id
+  adjustmentId String
+  ingredientId String
+  qtyDelta     Decimal @db.Decimal(14, 3)
+  note         String?
+
+  adjustment StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  ingredient Ingredient      @relation(fields: [ingredientId], references: [id])
+}
+
+model StockMovement {
+  id           String            @id
+  outletId     String
+  ingredientId String
+  type         StockMovementType
+  qtyDelta     Decimal           @db.Decimal(14, 3)
+  balanceAfter Decimal           @db.Decimal(14, 3)
+  refType      String?
+  refId        String?
+  userId       String?
+  createdAt    DateTime          @default(now())
+
+  outlet     Outlet     @relation(fields: [outletId], references: [id])
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+
+  @@index([ingredientId, createdAt])
+}
+
+// ---------- Transactions ----------
+model Order {
+  id               String      @id
+  outletId         String
+  userId           String
+  shiftId          String?
+  orderNo          String
+  clientId         String      @unique
+  status           OrderStatus @default(paid)
+  paymentMethod    String
+  subtotal         Int
+  discount         Int         @default(0)
+  total            Int
+  cashReceived     Int?
+  changeGiven      Int?
+  note             String?
+  voidReason       String?
+  createdAt        DateTime    @default(now()) // client business time
+  serverReceivedAt DateTime    @default(now())
+  syncedAt         DateTime?
+  updatedAt        DateTime    @updatedAt
+
+  outlet Outlet      @relation(fields: [outletId], references: [id])
+  user   User        @relation(fields: [userId], references: [id])
+  shift  Shift?      @relation(fields: [shiftId], references: [id])
+  items  OrderItem[]
+
+  @@unique([outletId, orderNo])
+  @@index([outletId, createdAt])
+}
+
+model OrderItem {
+  id                String  @id
+  orderId           String
+  productId         String?
+  nameSnapshot      String
+  modifiersSnapshot Json    @default("[]")
+  unitPrice         Int
+  qty               Int
+  lineTotal         Int
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+// ---------- Audit + idempotency ----------
+model AuditLog {
+  id          String   @id
+  actorUserId String?
+  action      String
+  entity      String
+  entityId    String?
+  diff        Json?
+  createdAt   DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+// Persisted idempotency records (Redis-backed later; DB is fine for v1).
+model IdempotencyKey {
+  key         String   @id
+  scope       String
+  orderId     String?
+  createdAt   DateTime @default(now())
+
+  @@index([scope])
+}

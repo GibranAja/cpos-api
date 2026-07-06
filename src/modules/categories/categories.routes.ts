@@ -1,0 +1,76 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma';
+import { newId } from '../../lib/id';
+import { asyncHandler } from '../../lib/http';
+import { audit } from '../../lib/audit';
+import { validate } from '../../middleware/validate';
+import { authenticate, requireUser } from '../../middleware/auth';
+import { requireRole } from '../../middleware/rbac';
+import { invalidateCatalog } from '../catalog/catalog.cache';
+
+export const categoriesRouter = Router();
+categoriesRouter.use(authenticate);
+
+const CategoryBody = z.object({
+  name: z.string().min(1),
+  sortOrder: z.number().int().default(0),
+  isActive: z.boolean().default(true),
+});
+
+categoriesRouter.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const data = await prisma.category.findMany({
+      where: { outletId, deletedAt: null },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+    res.json({ data });
+  }),
+);
+
+const manage = [requireRole('admin', 'manager')] as const;
+
+categoriesRouter.post(
+  '/',
+  ...manage,
+  validate({ body: CategoryBody }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const body = req.body as z.infer<typeof CategoryBody>;
+    const category = await prisma.category.create({ data: { id: newId(), outletId, ...body } });
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'create', entity: 'category', entityId: category.id, diff: body });
+    res.status(201).json({ category });
+  }),
+);
+
+categoriesRouter.patch(
+  '/:id',
+  ...manage,
+  validate({ params: z.object({ id: z.string() }), body: CategoryBody.partial() }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const category = await prisma.category.update({
+      where: { id: req.params.id },
+      data: req.body as Partial<z.infer<typeof CategoryBody>>,
+    });
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'update', entity: 'category', entityId: category.id, diff: req.body });
+    res.json({ category });
+  }),
+);
+
+categoriesRouter.delete(
+  '/:id',
+  ...manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'delete', entity: 'category', entityId: req.params.id });
+    res.status(204).end();
+  }),
+);

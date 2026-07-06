@@ -1,0 +1,121 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma';
+import { newId } from '../../lib/id';
+import { errors } from '../../lib/errors';
+import { asyncHandler } from '../../lib/http';
+import { audit } from '../../lib/audit';
+import { hashSecret } from '../../lib/password';
+import { validate } from '../../middleware/validate';
+import { authenticate, requireUser } from '../../middleware/auth';
+import { requireRole } from '../../middleware/rbac';
+
+export const usersRouter = Router();
+usersRouter.use(authenticate, requireRole('admin'));
+
+const publicSelect = {
+  id: true,
+  outletId: true,
+  name: true,
+  email: true,
+  role: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+const CreateUser = z.object({
+  name: z.string().min(1),
+  email: z.string().email(),
+  password: z.string().min(8),
+  role: z.enum(['admin', 'manager', 'kasir']).default('kasir'),
+  outletId: z.string().optional(), // defaults to actor's outlet
+});
+
+const UpdateUser = z.object({
+  name: z.string().min(1).optional(),
+  email: z.string().email().optional(),
+  role: z.enum(['admin', 'manager', 'kasir']).optional(),
+  isActive: z.boolean().optional(),
+});
+
+// GET /v1/users  (scoped to actor's outlet)
+usersRouter.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const users = await prisma.user.findMany({
+      where: { outletId, deletedAt: null },
+      select: publicSelect,
+      orderBy: { createdAt: 'asc' },
+    });
+    res.json({ data: users });
+  }),
+);
+
+usersRouter.post(
+  '/',
+  validate({ body: CreateUser }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const body = req.body as z.infer<typeof CreateUser>;
+    const passwordHash = await hashSecret(body.password);
+    const user = await prisma.user.create({
+      data: {
+        id: newId(),
+        outletId: body.outletId ?? actor.outletId,
+        name: body.name,
+        email: body.email,
+        role: body.role,
+        passwordHash,
+      },
+      select: publicSelect,
+    });
+    await audit({ actorUserId: actor.id, action: 'create', entity: 'user', entityId: user.id, diff: { email: body.email, role: body.role } });
+    res.status(201).json({ user });
+  }),
+);
+
+usersRouter.patch(
+  '/:id',
+  validate({ params: z.object({ id: z.string() }), body: UpdateUser }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: req.body as z.infer<typeof UpdateUser>,
+      select: publicSelect,
+    });
+    await audit({ actorUserId: actor.id, action: 'update', entity: 'user', entityId: user.id, diff: req.body });
+    res.json({ user });
+  }),
+);
+
+// POST /v1/users/:id/reset-password
+usersRouter.post(
+  '/:id/reset-password',
+  validate({ params: z.object({ id: z.string() }), body: z.object({ password: z.string().min(8) }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const passwordHash = await hashSecret((req.body as { password: string }).password);
+    await prisma.user.update({ where: { id: req.params.id }, data: { passwordHash } });
+    await audit({ actorUserId: actor.id, action: 'reset_password', entity: 'user', entityId: req.params.id });
+    res.status(204).end();
+  }),
+);
+
+// DELETE /v1/users/:id  (soft-delete + deactivate)
+usersRouter.delete(
+  '/:id',
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    if (actor.id === req.params.id) throw errors.badRequest('Cannot delete your own account');
+    await prisma.user.update({
+      where: { id: req.params.id },
+      data: { deletedAt: new Date(), isActive: false },
+    });
+    await audit({ actorUserId: actor.id, action: 'delete', entity: 'user', entityId: req.params.id });
+    res.status(204).end();
+  }),
+);
