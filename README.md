@@ -62,7 +62,19 @@ returns the same order on any re-send of the idempotency key.
 ## Scripts
 `npm run dev | build | start | typecheck | migrate | seed | test`
 
-## Not in this build (Phases 6–7)
-Human-error hardening (optimistic locking, CSV bulk import with dry-run, price history, manager
-approval workflow), Redis-backed cache/rate-limit/idempotency, load balancing, metrics/Sentry,
-read replicas. Reports currently use a 30s in-memory cache instead of Redis.
+### Human-error hardening (Phase 6)
+Optimistic locking (`version` on products/ingredients → 409 on stale write), product price
+history, soft-delete + restore, duplicate-name detection, bulk product import with
+`?dryRun=` preview (all-or-nothing commit), login rate-limit (429 + Retry-After),
+audit-log viewer (`/audit-logs`), runtime metrics (`/metrics`).
+
+## Testing
+`npm test` runs the full suite (Vitest). Integration tests boot the Express app with supertest
+against a dedicated `kasircia_test` database (auto-created + reset + seeded via `tests/global-setup.ts`);
+requires the Docker Postgres running. **148 tests** cover auth, RBAC, catalog/ETag, order money &
+idempotency, inventory/recipes/ledger, deduction (allow+warn) & void reversal, reports/COGS,
+shifts, and Phase-6 hardening.
+
+## Not in this build (Phase 7 ops)
+Redis-backed cache/rate-limit/idempotency (currently in-memory), load balancing, Sentry,
+read replicas, PM2/Nginx deploy. Reports use a 30s in-memory cache instead of Redis.

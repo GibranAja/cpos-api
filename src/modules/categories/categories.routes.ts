@@ -74,3 +74,16 @@ categoriesRouter.delete(
     res.status(204).end();
   }),
 );
+
+categoriesRouter.post(
+  '/:id/restore',
+  ...manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const category = await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: null } });
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'restore', entity: 'category', entityId: category.id });
+    res.json({ category });
+  }),
+);

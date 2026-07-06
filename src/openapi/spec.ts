@@ -134,5 +134,14 @@ export const openApiSpec = {
     '/reports/top-products': { get: { summary: 'Top products by qty (?range=7d)' } },
     '/reports/cogs-margin': { get: { summary: 'Gross sales vs COGS & margin (?range=)' } },
     '/reports/export': { get: { summary: 'Export orders CSV (?date=)' } },
+    // Human-error hardening (Phase 6)
+    '/products/{id}/price-history': { get: { summary: 'Product price change history' } },
+    '/products/{id}/restore': { post: { summary: 'Restore soft-deleted product (manager/admin)' } },
+    '/products/import': { post: { summary: 'Bulk import products with ?dryRun= preview (manager/admin)' } },
+    '/ingredients/{id}/restore': { post: { summary: 'Restore soft-deleted ingredient (manager/admin)' } },
+    '/categories/{id}/restore': { post: { summary: 'Restore soft-deleted category (manager/admin)' } },
+    '/users/{id}/restore': { post: { summary: 'Restore soft-deleted user (admin)' } },
+    '/audit-logs': { get: { summary: 'Audit/activity log viewer (admin, cursor paginated)' } },
+    '/metrics': { get: { summary: 'Runtime metrics (req rate, p50/95/99, event-loop lag)', security: [] } },
   },
 } as const;

@@ -26,7 +26,7 @@ const CreateBody = z.object({
 
 // currentStock is NOT directly editable here — it changes only via ledger
 // (purchases / adjustments / sales) to keep the audit trail intact.
-const UpdateBody = CreateBody.omit({ currentStock: true }).partial();
+const UpdateBody = CreateBody.omit({ currentStock: true }).partial().extend({ version: z.number().int().optional() });
 
 const include = { uom: true, supplier: true } as const;
 
@@ -64,6 +64,11 @@ ingredientsRouter.post(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     const body = req.body as z.infer<typeof CreateBody>;
+    const dup = await prisma.ingredient.findFirst({
+      where: { outletId, deletedAt: null, name: { equals: body.name, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (dup) throw errors.conflict('An ingredient with this name already exists', { field: 'name' });
     const ingredient = await prisma.ingredient.create({
       data: {
         id: newId(),
@@ -88,10 +93,23 @@ ingredientsRouter.patch(
   manage,
   validate({ params: z.object({ id: z.string() }), body: UpdateBody }),
   asyncHandler(async (req, res) => {
-    const { id: actorId } = requireUser(req);
+    const { outletId, id: actorId } = requireUser(req);
+    const { version, ...data } = req.body as z.infer<typeof UpdateBody>;
+    const current = await prisma.ingredient.findFirst({ where: { id: req.params.id, outletId, deletedAt: null } });
+    if (!current) throw errors.notFound('Ingredient not found');
+    if (version != null && version !== current.version) {
+      throw errors.conflict('Ingredient was modified by someone else', { expectedVersion: current.version, yourVersion: version });
+    }
+    if (data.name && data.name.toLowerCase() !== current.name.toLowerCase()) {
+      const dup = await prisma.ingredient.findFirst({
+        where: { outletId, deletedAt: null, name: { equals: data.name, mode: 'insensitive' }, id: { not: current.id } },
+        select: { id: true },
+      });
+      if (dup) throw errors.conflict('An ingredient with this name already exists', { field: 'name' });
+    }
     const ingredient = await prisma.ingredient.update({
-      where: { id: req.params.id },
-      data: req.body as z.infer<typeof UpdateBody>,
+      where: { id: current.id },
+      data: { ...data, version: { increment: 1 } },
       include,
     });
     await audit({ actorUserId: actorId, action: 'update', entity: 'ingredient', entityId: ingredient.id, diff: req.body });
@@ -104,9 +122,26 @@ ingredientsRouter.delete(
   manage,
   validate({ params: z.object({ id: z.string() }) }),
   asyncHandler(async (req, res) => {
-    const { id: actorId } = requireUser(req);
-    await prisma.ingredient.update({ where: { id: req.params.id }, data: { deletedAt: new Date(), isActive: false } });
-    await audit({ actorUserId: actorId, action: 'delete', entity: 'ingredient', entityId: req.params.id });
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.ingredient.findFirst({ where: { id: req.params.id, outletId, deletedAt: null } });
+    if (!current) throw errors.notFound('Ingredient not found');
+    await prisma.ingredient.update({ where: { id: current.id }, data: { deletedAt: new Date(), isActive: false } });
+    await audit({ actorUserId: actorId, action: 'delete', entity: 'ingredient', entityId: current.id });
     res.status(204).end();
+  }),
+);
+
+ingredientsRouter.post(
+  '/:id/restore',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.ingredient.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Ingredient not found');
+    if (!current.deletedAt) throw errors.badRequest('Ingredient is not deleted');
+    const ingredient = await prisma.ingredient.update({ where: { id: current.id }, data: { deletedAt: null, isActive: true }, include });
+    await audit({ actorUserId: actorId, action: 'restore', entity: 'ingredient', entityId: ingredient.id });
+    res.json({ ingredient });
   }),
 );

@@ -28,6 +28,8 @@ import { purchasesRouter } from './modules/inventory/purchases.routes';
 import { adjustmentsRouter } from './modules/inventory/adjustments.routes';
 import { stockMovementsRouter, inventoryRouter } from './modules/inventory/inventory.routes';
 import { reportsRouter } from './modules/reports/reports.routes';
+import { auditRouter } from './modules/audit/audit.routes';
+import { metricsMiddleware, getMetrics } from './lib/metrics';
 
 const pkgVersion = process.env.npm_package_version ?? '0.1.0';
 
@@ -45,12 +47,14 @@ export function createApp(): Express {
   app.use(compression());
   app.use(express.json({ limit: '1mb' }));
   app.use(pinoHttp({ logger, genReqId: (req) => (req.headers['x-request-id'] as string) ?? undefined }));
+  app.use(metricsMiddleware);
 
   // Ops (no auth)
   app.get('/v1/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/v1/version', (_req, res) =>
     res.json({ name: 'kasircia-api', version: pkgVersion, env: env.APP_ENV }),
   );
+  app.get('/v1/metrics', (_req, res) => res.json(getMetrics()));
 
   // Docs
   app.use('/v1/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec as object));
@@ -80,6 +84,8 @@ export function createApp(): Express {
   v1.use('/inventory', inventoryRouter);
   // Reports (Phase 5)
   v1.use('/reports', reportsRouter);
+  // Audit log viewer (Phase 6)
+  v1.use('/audit-logs', auditRouter);
   app.use('/v1', v1);
 
   app.use(notFoundHandler);

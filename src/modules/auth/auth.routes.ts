@@ -7,8 +7,16 @@ import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { verifySecret } from '../../lib/password';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../lib/jwt';
+import { rateLimit } from '../../middleware/rate-limit';
 
 export const authRouter = Router();
+
+// Brute-force guard on login: per email+IP fixed window (§14 login lockout/backoff).
+const loginLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 8,
+  keyFn: (req) => `${(req.body as { email?: string })?.email ?? 'anon'}|${req.ip}`,
+});
 
 const LoginBody = z.object({
   email: z.string().email(),
@@ -37,6 +45,7 @@ function publicUser(u: {
 authRouter.post(
   '/login',
   validate({ body: LoginBody }),
+  loginLimiter,
   asyncHandler(async (req, res) => {
     const { email, password } = req.body as z.infer<typeof LoginBody>;
     const user = await prisma.user.findFirst({ where: { email, deletedAt: null } });

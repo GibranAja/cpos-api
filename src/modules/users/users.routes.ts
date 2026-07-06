@@ -119,3 +119,18 @@ usersRouter.delete(
     res.status(204).end();
   }),
 );
+
+usersRouter.post(
+  '/:id/restore',
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { deletedAt: null, isActive: true },
+      select: publicSelect,
+    });
+    await audit({ actorUserId: actor.id, action: 'restore', entity: 'user', entityId: user.id });
+    res.json({ user });
+  }),
+);

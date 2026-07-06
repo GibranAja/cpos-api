@@ -163,6 +163,7 @@ model Product {
   finishedStockQty  Decimal?  @db.Decimal(14, 3)
   sortOrder         Int       @default(0)
   isActive          Boolean   @default(true)
+  version           Int       @default(0) // optimistic-lock counter
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
   deletedAt         DateTime?
@@ -172,6 +173,7 @@ model Product {
   modifierGroups ProductModifierGroup[]
   recipes        ProductRecipe[]
   orderItems     OrderItem[]
+  priceHistory   PriceHistory[]
 
   @@unique([outletId, sku])
   @@index([outletId, categoryId, isActive])
@@ -265,6 +267,7 @@ model Ingredient {
   costPerUnit  Int       @default(0)
   supplierId   String?
   isActive     Boolean   @default(true)
+  version      Int       @default(0) // optimistic-lock counter
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   deletedAt    DateTime?
@@ -458,6 +461,20 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@index([createdAt])
+}
+
+// Product price change history (who changed price, old→new, when) — §12.
+model PriceHistory {
+  id         String   @id
+  productId  String
+  oldPrice   Int
+  newPrice   Int
+  changedBy  String?
+  createdAt  DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
 }
 
 // Persisted idempotency records (Redis-backed later; DB is fine for v1).
