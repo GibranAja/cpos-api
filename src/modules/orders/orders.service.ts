@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { newId } from '../../lib/id';
 import { errors } from '../../lib/errors';
+import { deductForSale, type StockWarning } from '../inventory/stock.service';
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -26,7 +27,9 @@ export interface CreateOrderInput {
 export interface PricedItem {
   productId: string;
   nameSnapshot: string;
-  modifiersSnapshot: { group: string; name: string; priceDelta: number }[];
+  // modifierId included (in addition to the §10 contract fields) so COGS/recipe
+  // reporting can resolve per-modifier ingredient deltas from historical orders.
+  modifiersSnapshot: { modifierId: string; group: string; name: string; priceDelta: number }[];
   unitPrice: number;
   qty: number;
   lineTotal: number;
@@ -78,7 +81,7 @@ export async function priceOrder(
       if (!mod) throw errors.unprocessable(`Modifier not valid for product: ${modId}`, { productId: item.productId, modifierId: modId });
       perGroupCount.set(mod.groupId, (perGroupCount.get(mod.groupId) ?? 0) + 1);
       deltaSum += mod.priceDelta;
-      snapshot.push({ group: mod.groupName, name: mod.name, priceDelta: mod.priceDelta });
+      snapshot.push({ modifierId: modId, group: mod.groupName, name: mod.name, priceDelta: mod.priceDelta });
     }
 
     // Enforce selection rules (single/multi + required).
@@ -125,20 +128,22 @@ const orderInclude = { items: true } as const;
 
 /**
  * Idempotent order creation. If an order already exists for clientId, it is
- * returned unchanged (no duplicate sale). Runs in a transaction.
- * NOTE: ingredient stock deduction + stock_movement ledger is Phase 3 — see TODO.
+ * returned unchanged (no duplicate sale, no double deduction). Runs in a
+ * transaction: money is computed server-side and the effective recipe is
+ * deducted from ingredient stock, writing stock_movement(type=sale) rows.
+ * Insufficient stock is allowed (may go negative) and surfaced as warnings.
  */
 export async function createOrder(
   prisma: PrismaClient,
   input: CreateOrderInput,
-): Promise<{ order: unknown; duplicate: boolean }> {
+): Promise<{ order: unknown; duplicate: boolean; warnings: StockWarning[] }> {
   const existing = await prisma.order.findUnique({ where: { clientId: input.clientId }, include: orderInclude });
-  if (existing) return { order: existing, duplicate: true };
+  if (existing) return { order: existing, duplicate: true, warnings: [] };
 
-  const order = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     // Re-check inside the tx to close the race on concurrent identical syncs.
     const raced = await tx.order.findUnique({ where: { clientId: input.clientId }, include: orderInclude });
-    if (raced) return raced;
+    if (raced) return { order: raced, warnings: [] as StockWarning[] };
 
     const { priced, subtotal } = await priceOrder(tx, input.outletId, input.items);
     const discount = 0; // v1: discounts deferred
@@ -185,11 +190,18 @@ export async function createOrder(
       include: orderInclude,
     });
 
-    // TODO(Phase 3): deduct effective recipe (product_recipe + selected modifier_recipe)
-    // per item and write stock_movement(type=sale) rows. Insufficient stock = allow + warn.
+    // Deduct effective recipe (base product_recipe + selected modifier_recipe deltas)
+    // × qty per recipe-based item; insufficient stock is allowed and warned.
+    const warnings = await deductForSale(
+      tx,
+      input.outletId,
+      created.id,
+      input.items.map((i) => ({ productId: i.productId, modifierIds: i.modifierIds ?? [], qty: i.qty })),
+      input.userId,
+    );
 
-    return created;
+    return { order: created, warnings };
   });
 
-  return { order, duplicate: false };
+  return { order: result.order, duplicate: false, warnings: result.warnings };
 }

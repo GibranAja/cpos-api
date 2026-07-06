@@ -66,8 +66,8 @@ describe('priceOrder — money math', () => {
     expect(priced[0]!.lineTotal).toBe(66000); // 33000 × 2
     expect(subtotal).toBe(66000);
     expect(priced[0]!.modifiersSnapshot).toEqual([
-      { group: 'Ukuran', name: 'Large', priceDelta: 5000 },
-      { group: 'Tingkat Gula', name: 'Normal', priceDelta: 0 },
+      { modifierId: 'm-large', group: 'Ukuran', name: 'Large', priceDelta: 5000 },
+      { modifierId: 'm-normal', group: 'Tingkat Gula', name: 'Normal', priceDelta: 0 },
     ]);
   });
 

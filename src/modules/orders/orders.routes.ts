@@ -9,6 +9,7 @@ import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { buildPage, PaginationQuery } from '../../lib/pagination';
 import { createOrder } from './orders.service';
+import { reverseSale } from '../inventory/stock.service';
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
@@ -42,7 +43,7 @@ ordersRouter.post(
       throw errors.badRequest('Missing Idempotency-Key header or clientId');
     }
 
-    const { order, duplicate } = await createOrder(prisma, {
+    const { order, duplicate, warnings } = await createOrder(prisma, {
       outletId,
       userId,
       clientId: idempotencyKey,
@@ -57,7 +58,7 @@ ordersRouter.post(
     if (!duplicate) {
       await audit({ actorUserId: userId, action: 'create', entity: 'order', entityId: (order as { id: string }).id });
     }
-    res.status(duplicate ? 200 : 201).json({ order, duplicate });
+    res.status(duplicate ? 200 : 201).json({ order, duplicate, warnings });
   }),
 );
 
@@ -77,7 +78,7 @@ ordersRouter.post(
         continue;
       }
       try {
-        const { order, duplicate } = await createOrder(prisma, {
+        const { order, duplicate, warnings } = await createOrder(prisma, {
           outletId,
           userId,
           clientId,
@@ -88,7 +89,7 @@ ordersRouter.post(
           shiftId: o.shiftId ?? null,
           createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
         });
-        results.push({ clientId, status: duplicate ? 'duplicate' : 'created', order });
+        results.push({ clientId, status: duplicate ? 'duplicate' : 'created', order, warnings });
       } catch (err) {
         const e = err as { code?: string; message?: string; details?: unknown };
         results.push({ clientId, status: 'rejected', error: { code: e.code ?? 'INTERNAL', message: e.message, details: e.details } });
@@ -155,12 +156,16 @@ ordersRouter.post(
     if (existing.status === 'void') throw errors.conflict('Order already voided');
 
     const { reason } = req.body as { reason: string };
-    const order = await prisma.order.update({
-      where: { id: existing.id },
-      data: { status: 'void', voidReason: reason },
-      include: { items: true },
+    const order = await prisma.$transaction(async (tx) => {
+      const updated = await tx.order.update({
+        where: { id: existing.id },
+        data: { status: 'void', voidReason: reason },
+        include: { items: true },
+      });
+      // Return the deducted ingredients to stock (writes reversing ledger rows).
+      await reverseSale(tx, outletId, updated.id, actorId);
+      return updated;
     });
-    // TODO(Phase 3): reverse stock movements on void.
     await audit({ actorUserId: actorId, action: 'void', entity: 'order', entityId: order.id, diff: { reason } });
     res.json({ order });
   }),

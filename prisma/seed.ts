@@ -109,9 +109,31 @@ async function main() {
     ],
   });
 
+  // Look up specific modifiers for recipe deltas
+  const largeMod = await prisma.modifier.findFirstOrThrow({ where: { groupId: ukuranId, name: 'Large' } });
+  const lessSugarMod = await prisma.modifier.findFirstOrThrow({ where: { groupId: gulaId, name: 'Less Sugar' } });
+
+  // Units of measure (global)
+  const uomMl = await prisma.uom.create({ data: { id: id(), code: 'ml', name: 'Milliliter' } });
+  const uomG = await prisma.uom.create({ data: { id: id(), code: 'g', name: 'Gram' } });
+  await prisma.uom.create({ data: { id: id(), code: 'pcs', name: 'Pieces' } });
+
+  // Ingredients (raw materials) with cost per unit (integer rupiah per ml/g)
+  const matcha = await prisma.ingredient.create({
+    data: { id: id(), outletId, name: 'Matcha Powder', uomId: uomG.id, currentStock: 1000, reorderLevel: 200, costPerUnit: 300 },
+  });
+  const milk = await prisma.ingredient.create({
+    data: { id: id(), outletId, name: 'Fresh Milk', uomId: uomMl.id, currentStock: 5000, reorderLevel: 1000, costPerUnit: 20 },
+  });
+  const sugar = await prisma.ingredient.create({
+    data: { id: id(), outletId, name: 'Sugar', uomId: uomG.id, currentStock: 3000, reorderLevel: 500, costPerUnit: 15 },
+  });
+
   // Products, each linked to both modifier groups
+  const productIdByName = new Map<string, string>();
   for (const [i, p] of PRODUCTS.entries()) {
     const productId = id();
+    productIdByName.set(p.name, productId);
     await prisma.product.create({
       data: {
         id: productId,
@@ -128,6 +150,23 @@ async function main() {
       },
     });
   }
+
+  // Example base recipe (BOM) for Matcha Latte: 30g matcha + 150ml milk + 20g sugar
+  const matchaLatteId = productIdByName.get('Matcha Latte')!;
+  await prisma.productRecipe.createMany({
+    data: [
+      { id: id(), productId: matchaLatteId, ingredientId: matcha.id, qtyPerUnit: 30, uomId: uomG.id },
+      { id: id(), productId: matchaLatteId, ingredientId: milk.id, qtyPerUnit: 150, uomId: uomMl.id },
+      { id: id(), productId: matchaLatteId, ingredientId: sugar.id, qtyPerUnit: 20, uomId: uomG.id },
+    ],
+  });
+  // Modifier recipe deltas: Large +100ml milk; Less Sugar −10g sugar
+  await prisma.modifierRecipe.createMany({
+    data: [
+      { id: id(), modifierId: largeMod.id, ingredientId: milk.id, qtyDelta: 100, uomId: uomMl.id },
+      { id: id(), modifierId: lessSugarMod.id, ingredientId: sugar.id, qtyDelta: -10, uomId: uomG.id },
+    ],
+  });
 
   console.log(`Done. Outlet ${outletId}`);
   console.log('Login: admin@ciaaaa.test / admin1234  |  kasir@ciaaaa.test / kasir1234');

@@ -20,6 +20,14 @@ import { modifierGroupsRouter } from './modules/modifiers/modifiers.routes';
 import { paymentMethodsRouter } from './modules/payment-methods/payment-methods.routes';
 import { catalogRouter } from './modules/catalog/catalog.routes';
 import { ordersRouter } from './modules/orders/orders.routes';
+import { uomRouter } from './modules/inventory/uom.routes';
+import { suppliersRouter } from './modules/inventory/suppliers.routes';
+import { ingredientsRouter } from './modules/inventory/ingredients.routes';
+import { productRecipesRouter, modifierRecipesRouter } from './modules/inventory/recipes.routes';
+import { purchasesRouter } from './modules/inventory/purchases.routes';
+import { adjustmentsRouter } from './modules/inventory/adjustments.routes';
+import { stockMovementsRouter, inventoryRouter } from './modules/inventory/inventory.routes';
+import { reportsRouter } from './modules/reports/reports.routes';
 
 const pkgVersion = process.env.npm_package_version ?? '0.1.0';
 
@@ -60,6 +68,18 @@ export function createApp(): Express {
   v1.use('/payment-methods', paymentMethodsRouter);
   v1.use('/catalog', catalogRouter);
   v1.use('/orders', ordersRouter);
+  // Inventory & recipes (Phase 3)
+  v1.use('/uom', uomRouter);
+  v1.use('/suppliers', suppliersRouter);
+  v1.use('/ingredients', ingredientsRouter);
+  v1.use('/product-recipes', productRecipesRouter);
+  v1.use('/modifier-recipes', modifierRecipesRouter);
+  v1.use('/purchases', purchasesRouter);
+  v1.use('/stock-adjustments', adjustmentsRouter);
+  v1.use('/stock-movements', stockMovementsRouter);
+  v1.use('/inventory', inventoryRouter);
+  // Reports (Phase 5)
+  v1.use('/reports', reportsRouter);
   app.use('/v1', v1);
 
   app.use(notFoundHandler);
