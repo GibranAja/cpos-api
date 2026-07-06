@@ -1,0 +1,11 @@
+# Shell scripts and Docker files must stay LF so they run inside Linux containers.
+*.sh text eol=lf
+docker-entrypoint.sh text eol=lf
+Dockerfile text eol=lf
+*.cjs text eol=lf
+# Keep source normalized to LF too (avoids CRLF surprises across OSes).
+*.ts text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.prisma text eol=lf
