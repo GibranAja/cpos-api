@@ -19,6 +19,12 @@ const EnvSchema = z.object({
   DEFAULT_OUTLET_ID: z.string().optional(),
   DEFAULT_TIMEZONE: z.string().default('Asia/Jakarta'),
   LOW_STOCK_ALERT_EMAIL: z.string().optional(),
+  // --- Cloudinary (image storage; all optional — upload endpoints 503 if unset) ---
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  CLOUDINARY_FOLDER: z.string().default('kasircia'),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

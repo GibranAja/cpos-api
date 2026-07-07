@@ -44,7 +44,7 @@ describe('hardening — optimistic locking', () => {
 
   it('update without version still works (no lock enforced)', async () => {
     const p = await makeProduct();
-    const res = await api.patch(`/v1/products/${p.id}`).set(bearer(t)).send({ badge: 'NEW' });
+    const res = await api.patch(`/v1/products/${p.id}`).set(bearer(t)).send({ sortOrder: 5 });
     expect(res.status).toBe(200);
   });
 
@@ -71,7 +71,7 @@ describe('hardening — price history', () => {
 
   it('no history row when price unchanged', async () => {
     const p = await makeProduct({ basePrice: 10000 });
-    await api.patch(`/v1/products/${p.id}`).set(bearer(t)).send({ badge: 'X' });
+    await api.patch(`/v1/products/${p.id}`).set(bearer(t)).send({ sortOrder: 3 });
     const res = await api.get(`/v1/products/${p.id}/price-history`).set(bearer(t));
     expect(res.body.data.length).toBe(0);
   });

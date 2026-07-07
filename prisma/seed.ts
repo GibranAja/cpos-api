@@ -7,17 +7,17 @@ const id = () => uuidv7();
 const hash = (s: string) => argon2.hash(s, { type: argon2.argon2id });
 
 // Seed reference from the mobile app (PRD).
-const PRODUCTS: { name: string; category: string; price: number; color: string; badge: string }[] = [
-  { name: 'Matcha Cihuy Signature', category: 'Signature', price: 32000, color: '#79CBAE', badge: 'MC' },
-  { name: 'Strawberry Matcha', category: 'Matcha', price: 30000, color: '#FF9CC0', badge: 'SM' },
-  { name: 'Matcha Latte', category: 'Matcha', price: 28000, color: '#A7D88C', badge: 'ML' },
-  { name: 'Brown Sugar Boba', category: 'Boba', price: 25000, color: '#C99A6B', badge: 'BS' },
-  { name: 'Taro Boba', category: 'Boba', price: 27000, color: '#B79AE0', badge: 'TB' },
-  { name: 'Choco Boba', category: 'Boba', price: 26000, color: '#B0805F', badge: 'CB' },
-  { name: 'Thai Tea', category: 'Tea', price: 22000, color: '#E8A05C', badge: 'TT' },
-  { name: 'Lychee Tea', category: 'Tea', price: 24000, color: '#F58FA0', badge: 'LT' },
-  { name: 'Creamy Matcha Float', category: 'Signature', price: 35000, color: '#8FD0B0', badge: 'MF' },
-  { name: 'Peach Tea', category: 'Tea', price: 23000, color: '#F5B084', badge: 'PT' },
+const PRODUCTS: { name: string; category: string; price: number }[] = [
+  { name: 'Matcha Cihuy Signature', category: 'Signature', price: 32000 },
+  { name: 'Strawberry Matcha', category: 'Matcha', price: 30000 },
+  { name: 'Matcha Latte', category: 'Matcha', price: 28000 },
+  { name: 'Brown Sugar Boba', category: 'Boba', price: 25000 },
+  { name: 'Taro Boba', category: 'Boba', price: 27000 },
+  { name: 'Choco Boba', category: 'Boba', price: 26000 },
+  { name: 'Thai Tea', category: 'Tea', price: 22000 },
+  { name: 'Lychee Tea', category: 'Tea', price: 24000 },
+  { name: 'Creamy Matcha Float', category: 'Signature', price: 35000 },
+  { name: 'Peach Tea', category: 'Tea', price: 23000 },
 ];
 
 const CATEGORIES = ['Signature', 'Matcha', 'Boba', 'Tea'];
@@ -141,8 +141,6 @@ async function main() {
         categoryId: categoryByName.get(p.category) ?? null,
         name: p.name,
         basePrice: p.price,
-        tileColor: p.color,
-        badge: p.badge,
         sortOrder: i,
         modifierGroups: {
           create: [{ modifierGroupId: ukuranId }, { modifierGroupId: gulaId }],

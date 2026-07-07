@@ -68,8 +68,6 @@ catalogRouter.get(
         categoryId: p.categoryId,
         name: p.name,
         basePrice: p.basePrice,
-        tileColor: p.tileColor,
-        badge: p.badge,
         imageUrl: p.imageUrl,
         sku: p.sku,
         sortOrder: p.sortOrder,

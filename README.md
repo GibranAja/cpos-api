@@ -36,6 +36,7 @@ npm run dev             # http://localhost:3000
 - `GET /catalog` — aggregate, ETag/304, `?updatedSince=` delta-sync
 - `POST /orders` (idempotent; server computes money), `POST /orders/sync`, `GET /orders`, `GET /orders/:id`, `POST /orders/:id/void`
 - Master data: `products`, `categories`, `modifier-groups` (+ nested `modifiers`), `payment-methods`, `store-profile`, `users`, `outlets`
+- Product image: `POST /products/:id/image` (multipart, field `file`) → Cloudinary; `DELETE /products/:id/image`
 - Inventory: `uom`, `ingredients`, `suppliers`, `product-recipes/:productId` (PUT), `modifier-recipes/:modifierId` (PUT), `purchases`, `stock-adjustments` (+ `/waste`), `stock-movements` (ledger), `inventory/summary`, `inventory/low-stock`
 - Reports: `reports/summary`, `/sales-timeseries`, `/top-products`, `/cogs-margin`, `/export?format=csv`
 
@@ -91,8 +92,9 @@ SEED_ON_START=true docker compose up -d --build
 1. Zip the project (the `.env` is gitignored / dockerignored — don't ship secrets).
 2. Create a **Docker Compose** app in Dokploy pointing at `docker-compose.yml`.
 3. Set env vars in the Dokploy UI (see `.env.production.example`): `JWT_ACCESS_SECRET`,
-   `JWT_REFRESH_SECRET`, `POSTGRES_PASSWORD`, `CORS_ORIGINS`, and `SEED_ON_START=true`
-   for the **first** deploy only.
+   `JWT_REFRESH_SECRET`, `POSTGRES_PASSWORD`, `CORS_ORIGINS`, the **Cloudinary** trio
+   (`CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`) for image uploads,
+   and `SEED_ON_START=true` for the **first** deploy only.
 4. Deploy. The API container waits for Postgres health, runs migrations, then starts the
    PM2 cluster (`WEB_CONCURRENCY` workers). Health check: `GET /v1/health`.
 

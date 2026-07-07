@@ -27,6 +27,12 @@ services:
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-1209600}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # Cloudinary image storage (set these in the Dokploy env UI).
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      CLOUDINARY_FOLDER: ${CLOUDINARY_FOLDER:-kasircia}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5242880}
       # Set to true on the FIRST deploy only to load seed data, then remove it.
       SEED_ON_START: ${SEED_ON_START:-false}
     expose:

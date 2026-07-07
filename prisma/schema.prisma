@@ -155,9 +155,8 @@ model Product {
   categoryId        String?
   name              String
   basePrice         Int
-  tileColor         String?
-  badge             String?
   imageUrl          String?
+  imagePublicId     String? // Cloudinary handle for the imageUrl asset (replace/delete)
   sku               String?
   sellsBy           SellsBy   @default(recipe)
   finishedStockQty  Decimal?  @db.Decimal(14, 3)

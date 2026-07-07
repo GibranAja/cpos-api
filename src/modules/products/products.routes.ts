@@ -2,13 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { newId } from '../../lib/id';
-import { errors } from '../../lib/errors';
+import { errors, AppError } from '../../lib/errors';
 import { asyncHandler } from '../../lib/http';
 import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { invalidateCatalog } from '../catalog/catalog.cache';
+import { singleImage } from '../../middleware/upload';
+import { isCloudinaryConfigured, uploadImage, deleteImage } from '../../lib/cloudinary';
 
 export const productsRouter = Router();
 productsRouter.use(authenticate);
@@ -17,8 +19,6 @@ const ProductBody = z.object({
   categoryId: z.string().nullable().optional(),
   name: z.string().min(1),
   basePrice: z.number().int().positive(),
-  tileColor: z.string().optional(),
-  badge: z.string().optional(),
   imageUrl: z.string().url().optional(),
   sku: z.string().optional(),
   sellsBy: z.enum(['recipe', 'finished_good']).default('recipe'),
@@ -160,6 +160,58 @@ productsRouter.get(
   }),
 );
 
+// POST /v1/products/:id/image — multipart upload (field `file`) → Cloudinary.
+// Only the URL + public_id land in Postgres; the bytes live on the CDN.
+productsRouter.post(
+  '/:id/image',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  singleImage,
+  asyncHandler(async (req, res) => {
+    if (!isCloudinaryConfigured()) {
+      throw new AppError(503, 'IMAGE_UPLOAD_DISABLED', 'Image storage is not configured');
+    }
+    const { outletId, id: actorId } = requireUser(req);
+    if (!req.file) throw errors.badRequest('No image file provided (form field "file")');
+
+    const current = await prisma.product.findFirst({ where: { id: req.params.id, outletId, deletedAt: null } });
+    if (!current) throw errors.notFound('Product not found');
+
+    const uploaded = await uploadImage(req.file.buffer, 'products');
+    const product = await prisma.product.update({
+      where: { id: current.id },
+      data: { imageUrl: uploaded.url, imagePublicId: uploaded.publicId, version: { increment: 1 } },
+    });
+    // Replace: drop the previous asset so orphans don't accrue on the CDN.
+    if (current.imagePublicId && current.imagePublicId !== uploaded.publicId) {
+      await deleteImage(current.imagePublicId);
+    }
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'update', entity: 'product', entityId: product.id, diff: { imageUrl: uploaded.url } });
+    res.status(201).json({ product, image: uploaded });
+  }),
+);
+
+// DELETE /v1/products/:id/image — remove the product image (CDN asset + DB fields).
+productsRouter.delete(
+  '/:id/image',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.product.findFirst({ where: { id: req.params.id, outletId, deletedAt: null } });
+    if (!current) throw errors.notFound('Product not found');
+    if (current.imagePublicId) await deleteImage(current.imagePublicId);
+    const product = await prisma.product.update({
+      where: { id: current.id },
+      data: { imageUrl: null, imagePublicId: null, version: { increment: 1 } },
+    });
+    invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'update', entity: 'product', entityId: product.id, diff: { imageUrl: null } });
+    res.json({ product });
+  }),
+);
+
 productsRouter.delete(
   '/:id',
   manage,
@@ -193,14 +245,13 @@ productsRouter.post(
 );
 
 // POST /v1/products/import?dryRun=true — bulk import with validation preview (§12).
-// Body: { rows: [{ name, basePrice, categoryName?, sku?, tileColor?, badge? }] }
+// Body: { rows: [{ name, basePrice, categoryName?, sku?, imageUrl? }] }
 const ImportRow = z.object({
   name: z.string().min(1),
   basePrice: z.number().int().positive(),
   categoryName: z.string().optional(),
   sku: z.string().optional(),
-  tileColor: z.string().optional(),
-  badge: z.string().optional(),
+  imageUrl: z.string().url().optional(),
 });
 productsRouter.post(
   '/import',
@@ -262,8 +313,7 @@ productsRouter.post(
             name: r.name,
             basePrice: r.basePrice,
             sku: r.sku,
-            tileColor: r.tileColor,
-            badge: r.badge,
+            imageUrl: r.imageUrl,
             categoryId: r.categoryName ? catByName.get(r.categoryName.toLowerCase())! : null,
           },
         }),
