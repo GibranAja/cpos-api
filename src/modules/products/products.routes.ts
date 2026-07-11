@@ -226,6 +226,24 @@ productsRouter.delete(
     res.status(204).end();
   }),
 );
+// POST /v1/products/bulk-delete — soft-delete many (dashboard bulk action, FEAT-API-1).
+productsRouter.post(
+  '/bulk-delete',
+  manage,
+  validate({ body: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const { ids } = req.body as { ids: string[] };
+    const { count } = await prisma.product.updateMany({
+      where: { id: { in: ids }, outletId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (count > 0) await invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'product', entityId: 'bulk', diff: { ids, deleted: count } });
+    res.json({ deleted: count });
+  }),
+);
+
 
 // POST /v1/products/:id/restore — soft-delete recovery (§12).
 productsRouter.post(

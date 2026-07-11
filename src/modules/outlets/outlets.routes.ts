@@ -84,3 +84,20 @@ outletsRouter.delete(
     res.status(204).end();
   }),
 );
+
+// POST /v1/outlets/bulk-delete — soft-delete many (FEAT-API-1, admin only).
+outletsRouter.post(
+  '/bulk-delete',
+  requireRole('admin'),
+  validate({ body: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const { ids } = req.body as { ids: string[] };
+    const { count } = await prisma.outlet.updateMany({
+      where: { id: { in: ids }, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    await audit({ actorUserId: actor.id, action: 'bulk_delete', entity: 'outlet', entityId: 'bulk', diff: { ids, deleted: count } });
+    res.json({ deleted: count });
+  }),
+);

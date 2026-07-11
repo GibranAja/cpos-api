@@ -68,4 +68,21 @@ suppliersRouter.delete(
     await audit({ actorUserId: actorId, action: 'delete', entity: 'supplier', entityId: req.params.id });
     res.status(204).end();
   }),
+
+// POST /v1/suppliers/bulk-delete — soft-delete many (FEAT-API-1).
+suppliersRouter.post(
+  '/bulk-delete',
+  manage,
+  validate({ body: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const { ids } = req.body as { ids: string[] };
+    const { count } = await prisma.supplier.updateMany({
+      where: { id: { in: ids }, outletId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'supplier', entityId: 'bulk', diff: { ids, deleted: count } });
+    res.json({ deleted: count });
+  }),
+);
 );

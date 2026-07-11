@@ -74,6 +74,23 @@ categoriesRouter.delete(
     res.status(204).end();
   }),
 );
+categoriesRouter.post(
+  '/bulk-delete',
+  ...manage,
+  validate({ body: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const { ids } = req.body as { ids: string[] };
+    const { count } = await prisma.category.updateMany({
+      where: { id: { in: ids }, outletId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (count > 0) await invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'category', entityId: 'bulk', diff: { ids, deleted: count } });
+    res.json({ deleted: count });
+  }),
+);
+
 
 categoriesRouter.post(
   '/:id/restore',

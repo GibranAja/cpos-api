@@ -120,6 +120,23 @@ usersRouter.delete(
   }),
 );
 
+// POST /v1/users/bulk-delete — soft-delete many (FEAT-API-1). Admin is global
+// (see tenancy model), so no outlet filter; the actor can never delete itself.
+usersRouter.post(
+  '/bulk-delete',
+  validate({ body: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const { ids } = req.body as { ids: string[] };
+    const { count } = await prisma.user.updateMany({
+      where: { id: { in: ids, not: actor.id }, deletedAt: null },
+      data: { deletedAt: new Date(), isActive: false },
+    });
+    await audit({ actorUserId: actor.id, action: 'bulk_delete', entity: 'user', entityId: 'bulk', diff: { ids, deleted: count } });
+    res.json({ deleted: count });
+  }),
+);
+
 usersRouter.post(
   '/:id/restore',
   validate({ params: z.object({ id: z.string() }) }),
