@@ -40,7 +40,7 @@ categoriesRouter.post(
     const { outletId, id: actorId } = requireUser(req);
     const body = req.body as z.infer<typeof CategoryBody>;
     const category = await prisma.category.create({ data: { id: newId(), outletId, ...body } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'create', entity: 'category', entityId: category.id, diff: body });
     res.status(201).json({ category });
   }),
@@ -56,7 +56,7 @@ categoriesRouter.patch(
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof CategoryBody>>,
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'category', entityId: category.id, diff: req.body });
     res.json({ category });
   }),
@@ -69,7 +69,7 @@ categoriesRouter.delete(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'category', entityId: req.params.id });
     res.status(204).end();
   }),
@@ -82,7 +82,7 @@ categoriesRouter.post(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     const category = await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: null } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'restore', entity: 'category', entityId: category.id });
     res.json({ category });
   }),

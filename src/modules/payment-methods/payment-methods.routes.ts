@@ -44,7 +44,7 @@ paymentMethodsRouter.post(
     const method = await prisma.paymentMethod.create({
       data: { id: newId(), outletId, ...body, config: body.config as never },
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'create', entity: 'payment_method', entityId: method.id, diff: body });
     res.status(201).json({ paymentMethod: method });
   }),
@@ -61,7 +61,7 @@ paymentMethodsRouter.patch(
       where: { id: req.params.id },
       data: { ...body, config: body.config as never },
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'payment_method', entityId: method.id, diff: body });
     res.json({ paymentMethod: method });
   }),

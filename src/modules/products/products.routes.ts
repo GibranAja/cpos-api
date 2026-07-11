@@ -90,7 +90,7 @@ productsRouter.post(
       data: { id: newId(), outletId, ...data, categoryId: data.categoryId ?? null },
     });
     if (modifierGroupIds) await linkModifierGroups(product.id, modifierGroupIds);
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'create', entity: 'product', entityId: product.id, diff: data });
     const full = await prisma.product.findUnique({ where: { id: product.id }, include: productInclude });
     res.status(201).json({ product: full });
@@ -140,7 +140,7 @@ productsRouter.patch(
       });
     }
     if (modifierGroupIds) await linkModifierGroups(product.id, modifierGroupIds);
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'product', entityId: product.id, diff: req.body });
     const full = await prisma.product.findUnique({ where: { id: product.id }, include: productInclude });
     res.json({ product: full });
@@ -186,7 +186,7 @@ productsRouter.post(
     if (current.imagePublicId && current.imagePublicId !== uploaded.publicId) {
       await deleteImage(current.imagePublicId);
     }
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'product', entityId: product.id, diff: { imageUrl: uploaded.url } });
     res.status(201).json({ product, image: uploaded });
   }),
@@ -206,7 +206,7 @@ productsRouter.delete(
       where: { id: current.id },
       data: { imageUrl: null, imagePublicId: null, version: { increment: 1 } },
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'product', entityId: product.id, diff: { imageUrl: null } });
     res.json({ product });
   }),
@@ -221,7 +221,7 @@ productsRouter.delete(
     const current = await prisma.product.findFirst({ where: { id: req.params.id, outletId, deletedAt: null } });
     if (!current) throw errors.notFound('Product not found');
     await prisma.product.update({ where: { id: current.id }, data: { deletedAt: new Date() } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'product', entityId: current.id });
     res.status(204).end();
   }),
@@ -238,7 +238,7 @@ productsRouter.post(
     if (!current) throw errors.notFound('Product not found');
     if (!current.deletedAt) throw errors.badRequest('Product is not deleted');
     const product = await prisma.product.update({ where: { id: current.id }, data: { deletedAt: null } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'restore', entity: 'product', entityId: product.id });
     res.json({ product });
   }),
@@ -319,7 +319,7 @@ productsRouter.post(
         }),
       ),
     );
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'import', entity: 'product', diff: summary });
     res.status(201).json({ summary: { ...summary, created: toCreate.length }, errors: [] });
   }),

@@ -53,7 +53,7 @@ modifierGroupsRouter.post(
     const { outletId, id: actorId } = requireUser(req);
     const body = req.body as z.infer<typeof GroupBody>;
     const group = await prisma.modifierGroup.create({ data: { id: newId(), outletId, ...body } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'create', entity: 'modifier_group', entityId: group.id, diff: body });
     res.status(201).json({ group });
   }),
@@ -69,7 +69,7 @@ modifierGroupsRouter.patch(
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof GroupBody>>,
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'modifier_group', entityId: group.id, diff: req.body });
     res.json({ group });
   }),
@@ -82,7 +82,7 @@ modifierGroupsRouter.delete(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     await prisma.modifierGroup.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'modifier_group', entityId: req.params.id });
     res.status(204).end();
   }),
@@ -102,7 +102,7 @@ modifierGroupsRouter.post(
     if (!group) throw errors.notFound('Modifier group not found');
     const body = req.body as z.infer<typeof ModifierBody>;
     const modifier = await prisma.modifier.create({ data: { id: newId(), groupId: group.id, ...body } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'create', entity: 'modifier', entityId: modifier.id, diff: body });
     res.status(201).json({ modifier });
   }),
@@ -118,7 +118,7 @@ modifierGroupsRouter.patch(
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof ModifierBody>>,
     });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'modifier', entityId: modifier.id, diff: req.body });
     res.json({ modifier });
   }),
@@ -131,7 +131,7 @@ modifierGroupsRouter.delete(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     await prisma.modifier.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
-    invalidateCatalog(outletId);
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'modifier', entityId: req.params.id });
     res.status(204).end();
   }),

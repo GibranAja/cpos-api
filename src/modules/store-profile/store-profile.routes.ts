@@ -7,6 +7,7 @@ import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
+import { invalidateCatalog } from '../catalog/catalog.cache';
 
 export const storeProfileRouter = Router();
 storeProfileRouter.use(authenticate);
@@ -45,6 +46,10 @@ storeProfileRouter.put(
       update: data,
       create: { outletId, ...data },
     });
+    // storeProfile is part of the catalog payload (name/tagline/QRIS/footer), so a
+    // change must bump the shared catalog version or mobile keeps the stale copy
+    // until TTL (BUGFIX_PRD §BUG-API-1 audit).
+    await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'update', entity: 'store_profile', entityId: outletId, diff: data });
     res.json({ storeProfile: profile });
   }),
