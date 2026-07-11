@@ -65,6 +65,8 @@ modifierGroupsRouter.patch(
   validate({ params: z.object({ id: z.string() }), body: GroupBody.partial() }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.modifierGroup.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Modifier group not found');
     const group = await prisma.modifierGroup.update({
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof GroupBody>>,
@@ -81,12 +83,15 @@ modifierGroupsRouter.delete(
   validate({ params: z.object({ id: z.string() }) }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.modifierGroup.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Modifier group not found');
     await prisma.modifierGroup.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'modifier_group', entityId: req.params.id });
     res.status(204).end();
   }),
 );
+
 // POST /v1/modifier-groups/bulk-delete — soft-delete many groups (FEAT-API-1).
 modifierGroupsRouter.post(
   '/bulk-delete',
@@ -104,7 +109,6 @@ modifierGroupsRouter.post(
     res.json({ deleted: count });
   }),
 );
-
 
 // --- Modifiers nested under a group ---
 
@@ -132,6 +136,11 @@ modifierGroupsRouter.patch(
   validate({ params: z.object({ groupId: z.string(), id: z.string() }), body: ModifierBody.partial() }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.modifier.findFirst({
+      where: { id: req.params.id, group: { id: req.params.groupId, outletId } },
+      select: { id: true },
+    });
+    if (!owned) throw errors.notFound('Modifier not found');
     const modifier = await prisma.modifier.update({
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof ModifierBody>>,
@@ -148,6 +157,11 @@ modifierGroupsRouter.delete(
   validate({ params: z.object({ groupId: z.string(), id: z.string() }) }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.modifier.findFirst({
+      where: { id: req.params.id, group: { id: req.params.groupId, outletId } },
+      select: { id: true },
+    });
+    if (!owned) throw errors.notFound('Modifier not found');
     await prisma.modifier.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'modifier', entityId: req.params.id });

@@ -61,6 +61,12 @@ purchasesRouter.post(
     const found = await prisma.ingredient.findMany({ where: { id: { in: ids }, outletId, deletedAt: null }, select: { id: true } });
     if (found.length !== new Set(ids).size) throw errors.unprocessable('One or more ingredients not found for this outlet');
 
+    // A supplier reference must belong to this outlet (no cross-outlet linkage).
+    if (body.supplierId) {
+      const supplier = await prisma.supplier.findFirst({ where: { id: body.supplierId, outletId, deletedAt: null }, select: { id: true } });
+      if (!supplier) throw errors.unprocessable('Supplier not found for this outlet', { supplierId: body.supplierId });
+    }
+
     const lineItems = body.items.map((i) => ({ ...i, lineTotal: Math.round(i.qty * i.unitCost) }));
     const total = lineItems.reduce((s, i) => s + i.lineTotal, 0);
 

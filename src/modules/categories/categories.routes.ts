@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { newId } from '../../lib/id';
+import { errors } from '../../lib/errors';
 import { asyncHandler } from '../../lib/http';
 import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
@@ -52,6 +53,9 @@ categoriesRouter.patch(
   validate({ params: z.object({ id: z.string() }), body: CategoryBody.partial() }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    // Scope by outlet: block cross-outlet edits by id (IDOR).
+    const owned = await prisma.category.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Category not found');
     const category = await prisma.category.update({
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof CategoryBody>>,
@@ -68,12 +72,15 @@ categoriesRouter.delete(
   validate({ params: z.object({ id: z.string() }) }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.category.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Category not found');
     await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'category', entityId: req.params.id });
     res.status(204).end();
   }),
 );
+
 categoriesRouter.post(
   '/bulk-delete',
   ...manage,
@@ -91,13 +98,14 @@ categoriesRouter.post(
   }),
 );
 
-
 categoriesRouter.post(
   '/:id/restore',
   ...manage,
   validate({ params: z.object({ id: z.string() }) }),
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.category.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Category not found');
     const category = await prisma.category.update({ where: { id: req.params.id }, data: { deletedAt: null } });
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'restore', entity: 'category', entityId: category.id });

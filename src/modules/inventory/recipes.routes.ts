@@ -41,9 +41,11 @@ productRecipesRouter.get(
   '/',
   validate({ query: z.object({ productId: z.string() }) }),
   asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
     const { productId } = req.query as { productId: string };
+    // Scope to the caller's outlet so a BOM can't be read cross-outlet by id.
     const data = await prisma.productRecipe.findMany({
-      where: { productId },
+      where: { productId, product: { outletId } },
       include: { ingredient: { include: { uom: true } }, uom: true },
     });
     res.json({ data });
@@ -95,9 +97,10 @@ modifierRecipesRouter.get(
   '/',
   validate({ query: z.object({ modifierId: z.string() }) }),
   asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
     const { modifierId } = req.query as { modifierId: string };
     const data = await prisma.modifierRecipe.findMany({
-      where: { modifierId },
+      where: { modifierId, modifier: { group: { outletId } } },
       include: { ingredient: { include: { uom: true } }, uom: true },
     });
     res.json({ data });

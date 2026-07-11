@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { newId } from '../../lib/id';
+import { errors } from '../../lib/errors';
 import { asyncHandler } from '../../lib/http';
 import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
@@ -57,6 +58,8 @@ paymentMethodsRouter.patch(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     const body = req.body as Partial<z.infer<typeof Body>>;
+    const owned = await prisma.paymentMethod.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Payment method not found');
     const method = await prisma.paymentMethod.update({
       where: { id: req.params.id },
       data: { ...body, config: body.config as never },

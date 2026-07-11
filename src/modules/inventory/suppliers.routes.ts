@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { newId } from '../../lib/id';
+import { errors } from '../../lib/errors';
 import { asyncHandler } from '../../lib/http';
 import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
@@ -48,7 +49,9 @@ suppliersRouter.patch(
   manage,
   validate({ params: z.object({ id: z.string() }), body: Body.partial() }),
   asyncHandler(async (req, res) => {
-    const { id: actorId } = requireUser(req);
+    const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.supplier.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Supplier not found');
     const supplier = await prisma.supplier.update({
       where: { id: req.params.id },
       data: req.body as Partial<z.infer<typeof Body>>,
@@ -63,11 +66,14 @@ suppliersRouter.delete(
   manage,
   validate({ params: z.object({ id: z.string() }) }),
   asyncHandler(async (req, res) => {
-    const { id: actorId } = requireUser(req);
+    const { outletId, id: actorId } = requireUser(req);
+    const owned = await prisma.supplier.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
+    if (!owned) throw errors.notFound('Supplier not found');
     await prisma.supplier.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await audit({ actorUserId: actorId, action: 'delete', entity: 'supplier', entityId: req.params.id });
     res.status(204).end();
   }),
+);
 
 // POST /v1/suppliers/bulk-delete — soft-delete many (FEAT-API-1).
 suppliersRouter.post(
@@ -84,5 +90,4 @@ suppliersRouter.post(
     await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'supplier', entityId: 'bulk', diff: { ids, deleted: count } });
     res.json({ deleted: count });
   }),
-);
 );

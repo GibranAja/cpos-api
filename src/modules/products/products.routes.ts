@@ -226,6 +226,7 @@ productsRouter.delete(
     res.status(204).end();
   }),
 );
+
 // POST /v1/products/bulk-delete — soft-delete many (dashboard bulk action, FEAT-API-1).
 productsRouter.post(
   '/bulk-delete',
@@ -243,7 +244,6 @@ productsRouter.post(
     res.json({ deleted: count });
   }),
 );
-
 
 // POST /v1/products/:id/restore — soft-delete recovery (§12).
 productsRouter.post(
