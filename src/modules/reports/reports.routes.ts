@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma';
 import { asyncHandler } from '../../lib/http';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
+import { errors } from '../../lib/errors';
 import { requireRole } from '../../middleware/rbac';
 import { loadCostBook, lineCogs } from './cogs.service';
 import { cached as sharedCached } from '../../lib/cache';
@@ -18,27 +19,40 @@ function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return sharedCached(`report:${key}`, TTL_SEC, fn);
 }
 
-function dayRangeUTC(date: string): { gte: Date; lt: Date } {
-  const gte = new Date(`${date}T00:00:00.000Z`);
+// Reports are bucketed by the outlet-LOCAL calendar day (Asia/Jakarta, UTC+7),
+// matching orders list (BUGFIX_PRD §BUG-API-2) so mobile & dashboard agree.
+const OUTLET_OFFSET_MS = 7 * 60 * 60 * 1000;
+/** Outlet-local (Jakarta) YYYY-MM-DD for a given instant. */
+function localDayStr(d: Date): string {
+  return new Date(d.getTime() + OUTLET_OFFSET_MS).toISOString().slice(0, 10);
+}
+/** [start, end) UTC instants spanning one outlet-local calendar day. */
+function dayRange(date: string): { gte: Date; lt: Date } {
+  const gte = new Date(`${date}T00:00:00.000+07:00`);
+  if (Number.isNaN(gte.getTime())) throw errors.badRequest('Invalid date; expected YYYY-MM-DD');
   return { gte, lt: new Date(gte.getTime() + 86_400_000) };
+}
+/** Exclusive UTC end-of-today (next local midnight) as epoch ms. */
+function localEndOfTodayMs(): number {
+  return dayRange(todayLocal()).lt.getTime();
 }
 function rangeToDays(range: string): number {
   const m = /^(\d+)d$/.exec(range);
   return m ? Math.min(parseInt(m[1]!, 10), 366) : 7;
 }
-function todayUTC(): string {
-  return new Date().toISOString().slice(0, 10);
+function todayLocal(): string {
+  return localDayStr(new Date());
 }
 
 // GET /v1/reports/summary?date=YYYY-MM-DD
 reportsRouter.get(
   '/summary',
-  validate({ query: z.object({ date: z.string().optional() }) }),
+  validate({ query: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }) }),
   asyncHandler(async (req, res) => {
     const { outletId } = requireUser(req);
-    const date = (req.query as { date?: string }).date ?? todayUTC();
+    const date = (req.query as { date?: string }).date ?? todayLocal();
     const out = await cached(`summary:${outletId}:${date}`, async () => {
-      const range = dayRangeUTC(date);
+      const range = dayRange(date);
       const orders = await prisma.order.findMany({
         where: { outletId, status: 'paid', createdAt: range },
         include: { items: true },
@@ -80,7 +94,7 @@ reportsRouter.get(
     const range = (req.query as { range: string }).range;
     const days = rangeToDays(range);
     const out = await cached(`ts:${outletId}:${days}`, async () => {
-      const end = new Date(`${todayUTC()}T00:00:00.000Z`).getTime() + 86_400_000;
+      const end = localEndOfTodayMs();
       const start = new Date(end - days * 86_400_000);
       const orders = await prisma.order.findMany({
         where: { outletId, status: 'paid', createdAt: { gte: start, lt: new Date(end) } },
@@ -88,11 +102,11 @@ reportsRouter.get(
       });
       const buckets = new Map<string, { sales: number; orders: number }>();
       for (let i = 0; i < days; i++) {
-        const d = new Date(start.getTime() + i * 86_400_000).toISOString().slice(0, 10);
+        const d = localDayStr(new Date(start.getTime() + i * 86_400_000));
         buckets.set(d, { sales: 0, orders: 0 });
       }
       for (const o of orders) {
-        const d = o.createdAt.toISOString().slice(0, 10);
+        const d = localDayStr(o.createdAt);
         const b = buckets.get(d);
         if (b) {
           b.sales += o.total;
@@ -114,7 +128,7 @@ reportsRouter.get(
     const { range, limit } = req.query as unknown as { range: string; limit: number };
     const days = rangeToDays(range);
     const out = await cached(`top:${outletId}:${days}:${limit}`, async () => {
-      const end = new Date(`${todayUTC()}T00:00:00.000Z`).getTime() + 86_400_000;
+      const end = localEndOfTodayMs();
       const start = new Date(end - days * 86_400_000);
       const items = await prisma.orderItem.findMany({
         where: { order: { outletId, status: 'paid', createdAt: { gte: start, lt: new Date(end) } } },
@@ -146,7 +160,7 @@ reportsRouter.get(
     const { outletId } = requireUser(req);
     const days = rangeToDays((req.query as { range: string }).range);
     const out = await cached(`cogs:${outletId}:${days}`, async () => {
-      const end = new Date(`${todayUTC()}T00:00:00.000Z`).getTime() + 86_400_000;
+      const end = localEndOfTodayMs();
       const start = new Date(end - days * 86_400_000);
       const orders = await prisma.order.findMany({
         where: { outletId, status: 'paid', createdAt: { gte: start, lt: new Date(end) } },
@@ -174,11 +188,11 @@ reportsRouter.get(
 // GET /v1/reports/export?format=csv&date=YYYY-MM-DD  → orders CSV
 reportsRouter.get(
   '/export',
-  validate({ query: z.object({ format: z.enum(['csv']).default('csv'), date: z.string().optional() }) }),
+  validate({ query: z.object({ format: z.enum(['csv']).default('csv'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }) }),
   asyncHandler(async (req, res) => {
     const { outletId } = requireUser(req);
-    const date = (req.query as { date?: string }).date ?? todayUTC();
-    const range = dayRangeUTC(date);
+    const date = (req.query as { date?: string }).date ?? todayLocal();
+    const range = dayRange(date);
     const orders = await prisma.order.findMany({
       where: { outletId, createdAt: range },
       orderBy: { orderNo: 'asc' },

@@ -6,7 +6,9 @@ beforeAll(async () => {
   t = await login('admin');
 });
 
-const today = new Date().toISOString().slice(0, 10);
+// Outlet-local (Asia/Jakarta, UTC+7) calendar day — must match the server's
+// bucketing (BUGFIX_PRD §BUG-API-2), otherwise this is flaky 00:00–07:00 WIB.
+const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 
 describe('reports', () => {
   it('summary returns sales, cogs, margin, byPaymentMethod', async () => {
@@ -61,6 +63,11 @@ describe('reports', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/csv/);
     expect(res.text.split('\n')[0]).toContain('orderNo');
+  });
+
+  it('rejects a malformed date → 400 (no 500)', async () => {
+    const res = await api.get('/v1/reports/summary?date=not-a-date').set(bearer(t));
+    expect(res.status).toBe(400);
   });
 
   it('reports require manager/admin (kasir → 403)', async () => {

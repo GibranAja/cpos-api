@@ -101,7 +101,10 @@ ordersRouter.post(
 
 // GET /v1/orders?date=&cursor=&limit=
 const ListQuery = PaginationQuery.extend({
-  date: z.string().optional(), // YYYY-MM-DD (outlet-local)
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD')
+    .optional(), // outlet-local calendar day
   paymentMethod: z.enum(['tunai', 'qris']).optional(),
 });
 ordersRouter.get(
@@ -113,7 +116,12 @@ ordersRouter.get(
 
     let dateFilter: { gte: Date; lt: Date } | undefined;
     if (date) {
-      const start = new Date(`${date}T00:00:00.000Z`);
+      // `date` is the outlet-LOCAL calendar day (Asia/Jakarta, UTC+7). Bucketing
+      // by UTC midnight (`T00:00:00.000Z`) shifted the window 7h and made early/
+      // late transactions vanish from "today" (BUGFIX_PRD §BUG-API-2). Anchor to
+      // the outlet offset so the window matches what the cashier sees.
+      const start = new Date(`${date}T00:00:00.000+07:00`);
+      if (Number.isNaN(start.getTime())) throw errors.badRequest('Invalid date; expected YYYY-MM-DD');
       const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
       dateFilter = { gte: start, lt: end };
     }

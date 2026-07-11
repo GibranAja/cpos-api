@@ -132,6 +132,18 @@ describe('orders — list / detail / void', () => {
     expect(res.body.data.length).toBeLessThanOrEqual(2);
   });
 
+  it('filters by a valid date without error', async () => {
+    const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10); // WIB day
+    const res = await api.get(`/v1/orders?date=${today}`).set(bearer(t));
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.data)).toBe(true);
+  });
+
+  it('rejects a malformed date → 400 (no 500)', async () => {
+    const res = await api.get('/v1/orders?date=2026-13-40').set(bearer(t));
+    expect(res.status).toBe(400);
+  });
+
   it('gets an order by id', async () => {
     const created = await order({ paymentMethod: 'qris', items: [{ productId: refs.thaiTeaId, modifierIds: [refs.regulerId, refs.normalId], qty: 1 }] });
     const res = await api.get(`/v1/orders/${created.body.order.id}`).set(bearer(t));
