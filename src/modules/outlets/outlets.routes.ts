@@ -8,6 +8,7 @@ import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
+import { assertOutletIsEmpty } from '../../lib/relations';
 
 export const outletsRouter = Router();
 outletsRouter.use(authenticate);
@@ -31,6 +32,19 @@ outletsRouter.get(
   }),
 );
 
+// GET /v1/outlets/trashed — must precede '/:id'.
+outletsRouter.get(
+  '/trashed',
+  requireRole('admin'),
+  asyncHandler(async (_req, res) => {
+    const data = await prisma.outlet.findMany({
+      where: { deletedAt: { not: null } },
+      orderBy: { deletedAt: 'desc' },
+    });
+    res.json({ data });
+  }),
+);
+
 outletsRouter.get(
   '/:id',
   validate({ params: z.object({ id: z.string() }) }),
@@ -41,6 +55,45 @@ outletsRouter.get(
     });
     if (!outlet) throw errors.notFound('Outlet not found');
     res.json({ outlet });
+  }),
+);
+
+// POST /v1/outlets/:id/restore — previously missing.
+outletsRouter.post(
+  '/:id/restore',
+  requireRole('admin'),
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    const current = await prisma.outlet.findUnique({ where: { id: req.params.id } });
+    if (!current) throw errors.notFound('Outlet not found');
+    if (!current.deletedAt) throw errors.badRequest('Outlet is not deleted');
+    const outlet = await prisma.outlet.update({ where: { id: current.id }, data: { deletedAt: null } });
+    await audit({ actorUserId: actor.id, action: 'restore', entity: 'outlet', entityId: outlet.id });
+    res.json({ outlet });
+  }),
+);
+
+// DELETE /v1/outlets/:id/force — only an outlet that owns nothing at all can go.
+// Every catalog/inventory/sales row Restricts on outletId, so anything else
+// would fail at the database; refuse it with a clear message instead.
+outletsRouter.delete(
+  '/:id/force',
+  requireRole('admin'),
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    if (actor.outletId === req.params.id) throw errors.badRequest('Cannot destroy your own outlet');
+
+    const current = await prisma.outlet.findUnique({ where: { id: req.params.id } });
+    if (!current) throw errors.notFound('Outlet not found');
+    if (!current.deletedAt) throw errors.badRequest('Outlet must be deleted before it can be destroyed');
+
+    await assertOutletIsEmpty(current.id);
+
+    await prisma.outlet.delete({ where: { id: current.id } });
+    await audit({ actorUserId: actor.id, action: 'force_delete', entity: 'outlet', entityId: current.id });
+    res.status(204).end();
   }),
 );
 

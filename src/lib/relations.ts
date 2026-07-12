@@ -65,3 +65,32 @@ export async function assertProductNeverSold(productId: string): Promise<void> {
   const count = await prisma.orderItem.count({ where: { productId } });
   if (count > 0) refuse('Product', 'order', count);
 }
+
+/**
+ * A user is referenced by shifts, orders, purchases and stock adjustments, all
+ * of them required relations (Restrict). Destroying one who ever worked a till
+ * would either fail at the FK or tear a hole in the audit trail, so refuse it
+ * up front with a message instead of surfacing a database error.
+ */
+export async function assertUserHasNoHistory(userId: string): Promise<void> {
+  const [orders, shifts, purchases, adjustments] = await Promise.all([
+    prisma.order.count({ where: { userId } }),
+    prisma.shift.count({ where: { userId } }),
+    prisma.purchase.count({ where: { userId } }),
+    prisma.stockAdjustment.count({ where: { userId } }),
+  ]);
+  const count = orders + shifts + purchases + adjustments;
+  if (count > 0) refuse('User', 'order', count);
+}
+
+/** An outlet still owning any catalog/inventory/sales row cannot be destroyed. */
+export async function assertOutletIsEmpty(outletId: string): Promise<void> {
+  const [products, orders, ingredients, users] = await Promise.all([
+    prisma.product.count({ where: { outletId } }),
+    prisma.order.count({ where: { outletId } }),
+    prisma.ingredient.count({ where: { outletId } }),
+    prisma.user.count({ where: { outletId } }),
+  ]);
+  if (products + ingredients > 0) refuse('Outlet', 'product', products + ingredients);
+  if (orders + users > 0) refuse('Outlet', 'order', orders + users);
+}

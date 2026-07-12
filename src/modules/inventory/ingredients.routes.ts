@@ -43,6 +43,21 @@ ingredientsRouter.get(
   }),
 );
 
+// GET /v1/ingredients/trashed — must precede '/:id'.
+ingredientsRouter.get(
+  '/trashed',
+  manage,
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const data = await prisma.ingredient.findMany({
+      where: { outletId, deletedAt: { not: null } },
+      include,
+      orderBy: { deletedAt: 'desc' },
+    });
+    res.json({ data });
+  }),
+);
+
 ingredientsRouter.get(
   '/:id',
   validate({ params: z.object({ id: z.string() }) }),
@@ -54,6 +69,22 @@ ingredientsRouter.get(
     });
     if (!ingredient) throw errors.notFound('Ingredient not found');
     res.json({ ingredient });
+  }),
+);
+
+// DELETE /v1/ingredients/:id/force — destroy a trashed ingredient for good.
+ingredientsRouter.delete(
+  '/:id/force',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.ingredient.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Ingredient not found');
+    if (!current.deletedAt) throw errors.badRequest('Ingredient must be deleted before it can be destroyed');
+    await prisma.ingredient.delete({ where: { id: current.id } });
+    await audit({ actorUserId: actorId, action: 'force_delete', entity: 'ingredient', entityId: current.id });
+    res.status(204).end();
   }),
 );
 

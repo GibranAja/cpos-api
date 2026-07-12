@@ -9,6 +9,7 @@ import { hashSecret } from '../../lib/password';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
+import { assertUserHasNoHistory } from '../../lib/relations';
 
 export const usersRouter = Router();
 usersRouter.use(authenticate, requireRole('admin'));
@@ -48,6 +49,20 @@ usersRouter.get(
       where: { outletId, deletedAt: null },
       select: publicSelect,
       orderBy: { createdAt: 'asc' },
+    });
+    res.json({ data: users });
+  }),
+);
+
+// GET /v1/users/trashed — must precede any '/:id' route.
+usersRouter.get(
+  '/trashed',
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const users = await prisma.user.findMany({
+      where: { outletId, deletedAt: { not: null } },
+      select: publicSelect,
+      orderBy: { deletedAt: 'desc' },
     });
     res.json({ data: users });
   }),
@@ -149,5 +164,27 @@ usersRouter.post(
     });
     await audit({ actorUserId: actor.id, action: 'restore', entity: 'user', entityId: user.id });
     res.json({ user });
+  }),
+);
+
+// DELETE /v1/users/:id/force — destroy a trashed user for good. Refused for
+// anyone who ever worked (shifts/orders/purchases/adjustments all Restrict on
+// userId), so the audit trail can never be torn.
+usersRouter.delete(
+  '/:id/force',
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const actor = requireUser(req);
+    if (actor.id === req.params.id) throw errors.badRequest('Cannot delete your own account');
+
+    const current = await prisma.user.findFirst({ where: { id: req.params.id, outletId: actor.outletId } });
+    if (!current) throw errors.notFound('User not found');
+    if (!current.deletedAt) throw errors.badRequest('User must be deleted before it can be destroyed');
+
+    await assertUserHasNoHistory(current.id);
+
+    await prisma.user.delete({ where: { id: current.id } });
+    await audit({ actorUserId: actor.id, action: 'force_delete', entity: 'user', entityId: current.id });
+    res.status(204).end();
   }),
 );

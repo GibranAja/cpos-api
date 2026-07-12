@@ -155,6 +155,77 @@ describe('trash: list / restore / force-delete', () => {
     expect((await api.get('/v1/suppliers').set(bearer(admin))).body.data.map((s: any) => s.id)).toContain(id);
   });
 
+  it('ingredients: trashed + restore + force', async () => {
+    const admin = await login('admin');
+
+    const uoms = await api.get('/v1/uom').set(bearer(admin));
+    const uomId = uoms.body.data[0].id as string;
+
+    const ing = await api
+      .post('/v1/ingredients')
+      .set(bearer(admin))
+      .send({ name: `Trash Ing ${uid()}`, uomId });
+    expect(ing.status).toBe(201);
+    const id = ing.body.ingredient.id as string;
+
+    expect((await api.delete(`/v1/ingredients/${id}`).set(bearer(admin))).status).toBe(204);
+    expect((await api.get('/v1/ingredients/trashed').set(bearer(admin))).body.data.map((i: any) => i.id)).toContain(id);
+
+    expect((await api.post(`/v1/ingredients/${id}/restore`).set(bearer(admin))).status).toBe(200);
+    expect((await api.get('/v1/ingredients').set(bearer(admin))).body.data.map((i: any) => i.id)).toContain(id);
+
+    // Destroy it for good.
+    await api.delete(`/v1/ingredients/${id}`).set(bearer(admin));
+    expect((await api.delete(`/v1/ingredients/${id}/force`).set(bearer(admin))).status).toBe(204);
+    expect((await api.get(`/v1/ingredients/${id}`).set(bearer(admin))).status).toBe(404);
+  });
+
+  it('users: a user who never worked can be destroyed; one with history cannot', async () => {
+    const admin = await login('admin');
+
+    // A brand-new user has no shifts/orders → destroyable.
+    const email = `trash-user-${uid()}@ciaaaa.test`;
+    const created = await api
+      .post('/v1/users')
+      .set(bearer(admin))
+      .send({ name: 'Trash User', email, password: 'trashu1234', role: 'kasir' });
+    expect(created.status).toBe(201);
+    const id = created.body.user.id as string;
+
+    await api.delete(`/v1/users/${id}`).set(bearer(admin));
+    expect((await api.get('/v1/users/trashed').set(bearer(admin))).body.data.map((u: any) => u.id)).toContain(id);
+    expect((await api.delete(`/v1/users/${id}/force`).set(bearer(admin))).status).toBe(204);
+
+    // The seeded cashier has sold things — refuse, don't blow up on the FK.
+    const kasirId = (await api.get('/v1/users').set(bearer(admin))).body.data.find(
+      (u: any) => u.email === 'kasir@ciaaaa.test',
+    ).id as string;
+    await api.delete(`/v1/users/${kasirId}`).set(bearer(admin));
+    const res = await api.delete(`/v1/users/${kasirId}/force`).set(bearer(admin));
+    expect(res.status).toBe(409);
+    expect(res.body.error.details).toMatchObject({ reason: 'in_use' });
+
+    await api.post(`/v1/users/${kasirId}/restore`).set(bearer(admin)); // put the cashier back
+  });
+
+  it('outlets: an empty outlet can be destroyed; a populated one cannot', async () => {
+    const admin = await login('admin');
+
+    const created = await api.post('/v1/outlets').set(bearer(admin)).send({ name: `Trash Outlet ${uid()}` });
+    const id = created.body.outlet.id as string;
+
+    await api.delete(`/v1/outlets/${id}`).set(bearer(admin));
+    expect((await api.get('/v1/outlets/trashed').set(bearer(admin))).body.data.map((o: any) => o.id)).toContain(id);
+
+    expect((await api.post(`/v1/outlets/${id}/restore`).set(bearer(admin))).status).toBe(200);
+    await api.delete(`/v1/outlets/${id}`).set(bearer(admin));
+    expect((await api.delete(`/v1/outlets/${id}/force`).set(bearer(admin))).status).toBe(204);
+
+    // The caller's own outlet is full of data and is never destroyable.
+    const mine = (await api.get('/v1/outlets').set(bearer(admin))).body.data[0].id as string;
+    expect((await api.delete(`/v1/outlets/${mine}/force`).set(bearer(admin))).status).toBe(400);
+  });
+
   it('trash is tenant-scoped: another outlet cannot see, restore or destroy your rows', async () => {
     const adminA = await login('admin');
     const id = await makeProduct(adminA);
