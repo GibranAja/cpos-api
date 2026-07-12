@@ -8,6 +8,7 @@ import { audit } from '../../lib/audit';
 import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
+import { assertSuppliersUnused } from '../../lib/relations';
 
 export const suppliersRouter = Router();
 suppliersRouter.use(authenticate);
@@ -61,6 +62,20 @@ suppliersRouter.patch(
   }),
 );
 
+// GET /v1/suppliers/trashed — must precede any '/:id' route.
+suppliersRouter.get(
+  '/trashed',
+  manage,
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const data = await prisma.supplier.findMany({
+      where: { outletId, deletedAt: { not: null } },
+      orderBy: { deletedAt: 'desc' },
+    });
+    res.json({ data });
+  }),
+);
+
 suppliersRouter.delete(
   '/:id',
   manage,
@@ -69,6 +84,7 @@ suppliersRouter.delete(
     const { outletId, id: actorId } = requireUser(req);
     const owned = await prisma.supplier.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
     if (!owned) throw errors.notFound('Supplier not found');
+    await assertSuppliersUnused(outletId, [owned.id]);
     await prisma.supplier.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await audit({ actorUserId: actorId, action: 'delete', entity: 'supplier', entityId: req.params.id });
     res.status(204).end();
@@ -83,11 +99,46 @@ suppliersRouter.post(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     const { ids } = req.body as { ids: string[] };
+    // All-or-nothing: one supplier still sourcing an ingredient refuses the batch.
+    await assertSuppliersUnused(outletId, ids);
     const { count } = await prisma.supplier.updateMany({
       where: { id: { in: ids }, outletId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
     await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'supplier', entityId: 'bulk', diff: { ids, deleted: count } });
     res.json({ deleted: count });
+  }),
+);
+
+// POST /v1/suppliers/:id/restore — previously missing.
+suppliersRouter.post(
+  '/:id/restore',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.supplier.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Supplier not found');
+    if (!current.deletedAt) throw errors.badRequest('Supplier is not deleted');
+    const supplier = await prisma.supplier.update({ where: { id: current.id }, data: { deletedAt: null } });
+    await audit({ actorUserId: actorId, action: 'restore', entity: 'supplier', entityId: supplier.id });
+    res.json({ supplier });
+  }),
+);
+
+// DELETE /v1/suppliers/:id/force — destroy a trashed supplier for good.
+suppliersRouter.delete(
+  '/:id/force',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.supplier.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Supplier not found');
+    if (!current.deletedAt) throw errors.badRequest('Supplier must be deleted before it can be destroyed');
+    await assertSuppliersUnused(outletId, [current.id]);
+    await prisma.supplier.delete({ where: { id: current.id } });
+    await audit({ actorUserId: actorId, action: 'force_delete', entity: 'supplier', entityId: current.id });
+    res.status(204).end();
   }),
 );

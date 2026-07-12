@@ -9,6 +9,7 @@ import { validate } from '../../middleware/validate';
 import { authenticate, requireUser } from '../../middleware/auth';
 import { requireRole } from '../../middleware/rbac';
 import { invalidateCatalog } from '../catalog/catalog.cache';
+import { assertModifierGroupsUnused } from '../../lib/relations';
 
 export const modifierGroupsRouter = Router();
 modifierGroupsRouter.use(authenticate);
@@ -77,6 +78,21 @@ modifierGroupsRouter.patch(
   }),
 );
 
+// GET /v1/modifier-groups/trashed — must precede any '/:id' route.
+modifierGroupsRouter.get(
+  '/trashed',
+  manage,
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const data = await prisma.modifierGroup.findMany({
+      where: { outletId, deletedAt: { not: null } },
+      include: { modifiers: { where: { deletedAt: null }, orderBy: { sortOrder: 'asc' } } },
+      orderBy: { deletedAt: 'desc' },
+    });
+    res.json({ data });
+  }),
+);
+
 modifierGroupsRouter.delete(
   '/:id',
   manage,
@@ -85,6 +101,7 @@ modifierGroupsRouter.delete(
     const { outletId, id: actorId } = requireUser(req);
     const owned = await prisma.modifierGroup.findFirst({ where: { id: req.params.id, outletId }, select: { id: true } });
     if (!owned) throw errors.notFound('Modifier group not found');
+    await assertModifierGroupsUnused(outletId, [owned.id]);
     await prisma.modifierGroup.update({ where: { id: req.params.id }, data: { deletedAt: new Date() } });
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'delete', entity: 'modifier_group', entityId: req.params.id });
@@ -100,6 +117,8 @@ modifierGroupsRouter.post(
   asyncHandler(async (req, res) => {
     const { outletId, id: actorId } = requireUser(req);
     const { ids } = req.body as { ids: string[] };
+    // All-or-nothing: one group still attached to a product refuses the batch.
+    await assertModifierGroupsUnused(outletId, ids);
     const { count } = await prisma.modifierGroup.updateMany({
       where: { id: { in: ids }, outletId, deletedAt: null },
       data: { deletedAt: new Date() },
@@ -107,6 +126,43 @@ modifierGroupsRouter.post(
     if (count > 0) await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'bulk_delete', entity: 'modifier_group', entityId: 'bulk', diff: { ids, deleted: count } });
     res.json({ deleted: count });
+  }),
+);
+
+// POST /v1/modifier-groups/:id/restore — previously missing, so a deleted group
+// was unrecoverable through the API.
+modifierGroupsRouter.post(
+  '/:id/restore',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.modifierGroup.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Modifier group not found');
+    if (!current.deletedAt) throw errors.badRequest('Modifier group is not deleted');
+    const group = await prisma.modifierGroup.update({ where: { id: current.id }, data: { deletedAt: null } });
+    await invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'restore', entity: 'modifier_group', entityId: group.id });
+    res.json({ group });
+  }),
+);
+
+// DELETE /v1/modifier-groups/:id/force — destroy a trashed group for good.
+modifierGroupsRouter.delete(
+  '/:id/force',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.modifierGroup.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Modifier group not found');
+    if (!current.deletedAt) throw errors.badRequest('Modifier group must be deleted before it can be destroyed');
+    await assertModifierGroupsUnused(outletId, [current.id]);
+    // Modifiers and pivot rows cascade from the group (see schema.prisma).
+    await prisma.modifierGroup.delete({ where: { id: current.id } });
+    await invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'force_delete', entity: 'modifier_group', entityId: current.id });
+    res.status(204).end();
   }),
 );
 

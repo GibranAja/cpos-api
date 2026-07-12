@@ -11,6 +11,7 @@ import { requireRole } from '../../middleware/rbac';
 import { invalidateCatalog } from '../catalog/catalog.cache';
 import { singleImage } from '../../middleware/upload';
 import { isCloudinaryConfigured, uploadImage, deleteImage } from '../../lib/cloudinary';
+import { assertProductNeverSold } from '../../lib/relations';
 
 export const productsRouter = Router();
 productsRouter.use(authenticate);
@@ -42,6 +43,22 @@ productsRouter.get(
       where: { outletId, deletedAt: null },
       include: productInclude,
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+    res.json({ data });
+  }),
+);
+
+// GET /v1/products/trashed — the soft-deleted ones, for the dashboard's Trash page.
+// MUST be declared before '/:id', or Express matches "trashed" as an id.
+productsRouter.get(
+  '/trashed',
+  manage,
+  asyncHandler(async (req, res) => {
+    const { outletId } = requireUser(req);
+    const data = await prisma.product.findMany({
+      where: { outletId, deletedAt: { not: null } },
+      include: productInclude,
+      orderBy: { deletedAt: 'desc' },
     });
     res.json({ data });
   }),
@@ -259,6 +276,32 @@ productsRouter.post(
     await invalidateCatalog(outletId);
     await audit({ actorUserId: actorId, action: 'restore', entity: 'product', entityId: product.id });
     res.json({ product });
+  }),
+);
+
+// DELETE /v1/products/:id/force — destroy a trashed product for good.
+// Only reachable from the trash, refuses anything that has been sold, and takes
+// the Cloudinary asset with it so no orphan is left on the CDN.
+productsRouter.delete(
+  '/:id/force',
+  manage,
+  validate({ params: z.object({ id: z.string() }) }),
+  asyncHandler(async (req, res) => {
+    const { outletId, id: actorId } = requireUser(req);
+    const current = await prisma.product.findFirst({ where: { id: req.params.id, outletId } });
+    if (!current) throw errors.notFound('Product not found');
+    if (!current.deletedAt) throw errors.badRequest('Product must be deleted before it can be destroyed');
+
+    await assertProductNeverSold(current.id);
+
+    if (current.imagePublicId && isCloudinaryConfigured()) {
+      await deleteImage(current.imagePublicId);
+    }
+
+    await prisma.product.delete({ where: { id: current.id } });
+    await invalidateCatalog(outletId);
+    await audit({ actorUserId: actorId, action: 'force_delete', entity: 'product', entityId: current.id });
+    res.status(204).end();
   }),
 );
 
